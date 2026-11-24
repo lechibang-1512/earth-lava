@@ -1477,17 +1477,17 @@ export class StringExtractor {
 		}
 
 		// 7q. Mod 9 USB DAC/DATA Detection Prompt Improvements (0x7F62A, 0x7F668, 0x7F670, 0x7F6EC, 0x7F7CE):
-		//     - 10s timeout (1000 ticks) & DATA fallback (r7 = 0) on timeout
+		//     - 4.0s timeout (400 ticks — safely under Linux xHCI's 5s GET_DESCRIPTOR timeout!) & DATA fallback (r7 = 0) on timeout
 		//     - Play on DATA keeps stock 0x7F696 (movs r7, #0 -> immediate DATA); Play on DAC returns r7 = 1
 		//     - Back key (0x7F668 / 0x7F670) branches to 0x7F708 (movs r7, #2 -> True Charge-Only Cancel: USB_DetectStop + SendMsg(10))
 		//     - Instant toggle skipping the 5-frame animation loop (uses freed space at 0x7F6F8..0x7F70B for Cancel exit + Back stub)
 		if (
 			this.firmware[0x7f62a] === 0xb0 &&
 			this.firmware[0x7f62b] === 0xf5 &&
-			(this.firmware[0x7f62c] === 0x96 || this.firmware[0x7f62c] === 0x7a) &&
+			(this.firmware[0x7f62c] === 0x96 || this.firmware[0x7f62c] === 0x7a || this.firmware[0x7f62c] === 0xc8) &&
 			this.firmware[0x7f62d] === 0x7f
 		) {
-			this.firmware.set([0xb0, 0xf5, 0x7a, 0x7f], 0x7f62a); // 0x0307e31e: cmp.w r0, #1000
+			this.firmware.set([0xb0, 0xf5, 0xc8, 0x7f], 0x7f62a); // 0x0307e31e: cmp.w r0, #400 (4.0s)
 			this.firmware.set([0x00, 0x27], 0x7f630); // 0x0307e324: movs r7, #0 (DATA fallback on timeout)
 			this.firmware.set([0x4e, 0xd0], 0x7f668); // 0x0307e35c: Back -> beq.n 0x0307e3fc (Charge-Only Cancel)
 			this.firmware.set([0x4a, 0xd0], 0x7f670); // 0x0307e364: Back -> beq.n 0x0307e3fc (Charge-Only Cancel)
