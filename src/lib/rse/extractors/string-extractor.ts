@@ -53,7 +53,7 @@ export interface FirmwareStringEntry {
  * Replaces awkward literal translations ("Chinglish"), typos, and inconsistent casing
  */
 export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
-	1: 'Playback Settings', // "Play Settings" (播放设置) -> "Playback Settings"
+	1: 'Play Settings', // Fits 134px top title bar cleanly between headphone & BT icons
 	4: 'Favorites', // "My Favorite" (收藏夹) -> "Favorites"
 	5: 'E-Book Reader', // "Text/Ebook Reader" -> "E-Book Reader"
 	15: 'Theme', // "Style" (主题) -> "Theme"
@@ -96,7 +96,7 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	94: 'Playlists', // "Playlist Navigation" -> "Playlists"
 	95: 'Folders', // "Folder Navigation" -> "Folders"
 	96: 'Recordings', // "RECORE FILE" (typo!) -> "Recordings"
-	98: 'Update Media Library', // "Media Library Refresh" -> "Update Media Library"
+	98: 'Update Library', // "Media Library Refresh" -> "Update Library" (fits 134px top bar)
 	100: 'Recovering Firmware…', // "Firmware Recovery in Progress…" -> "Recovering Firmware…"
 	101: 'Resume Playback', // "Breakpoint player" (断点播放) -> "Resume Playback"
 	108: 'Updating Media Library…', // "Media Library Refresh in Progress…" -> "Updating Media Library…"
@@ -116,14 +116,15 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	218: 'Remove from Favorites', // "Remove Like" (移出我喜欢) -> "Remove from Favorites"
 	220: 'Eject Before Disconnecting', // "Do Not Disconnect" (断开连接前请先弹出) -> "Eject Before Disconnecting"
 	221: 'USB Mode', // "USB mode" (casing) -> "USB Mode"
-	222: 'USB Storage Mode', // "USB flash drive mode" -> "USB Storage Mode"
+	222: 'USB Storage', // "USB flash drive mode" -> "USB Storage" (fits 134px top bar)
 	223: 'USB DAC Mode', // "USB Audio DAC" -> "USB DAC Mode"
 	224: 'Defaults Restored!', // "Confirm Restore Defaults?" (恢复系统默认值！) -> "Defaults Restored!"
 	226: 'Short: Vol / Double: Track', // "Short press volume" (短按音量，双击切曲)
 	227: 'Short: Track / Double: Vol', // "Double click volume" (短按切曲，双击音量)
 	228: 'USB DAC Volume', // "UAC Volume" -> "USB DAC Volume"
-	229: 'Bluetooth Volume', // "BT Volume" -> "Bluetooth Volume"
-	232: 'Playback Settings', // "Play Settings" -> "Playback Settings"
+	229: 'BT Volume', // Keep crisp "BT Volume" so Now Playing volume banner never crowds BT icon
+	232: 'Play Settings', // Fits 134px top title bar cleanly
+	233: 'Album Art', // "Cover Display" -> "Album Art" (fits 134px top bar)
 	236: 'Volume Limit', // "Volume limit" (casing) -> "Volume Limit"
 	237: 'Play Mode & Skip', // "Loop setting" (parent submenu containing Play Order & Folder Skip) -> "Play Mode & Skip"
 	238: 'Play Order', // "Repeat" (child setting for Repeat All/One/Sequential/Shuffle) -> "Play Order"
@@ -139,7 +140,7 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	265: 'Mode A (1x Vol)', // "Mode A" -> "Mode A (1x Vol)"
 	266: 'Mode B (1x Skip)', // "Mode B" -> "Mode B (1x Skip)"
 	267: 'Mode C (Hold Skip)', // "Mode C" -> "Mode C (Hold Skip)"
-	268: 'Volume Button Swap', // "Volume button swap" (音量按键调换) -> "Volume Button Swap"
+	268: 'Vol Button Swap', // "Volume button swap" -> "Vol Button Swap" (fits 134px top bar)
 	269: 'Mode A (L+ / R-)', // "Mode A" -> "Mode A (L+ / R-)"
 	270: 'Mode B (L- / R+)', // "Mode B" -> "Mode B (L- / R+)"
 	271: 'Lyrics Display', // "Lyrics switch" (歌词开关) -> "Lyrics Display"
@@ -155,6 +156,7 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	288: '24-Bit, 2304 kbps', // "24 Bits 2,304 KBPS"
 	294: 'Internal Storage', // "Flash" -> "Internal Storage"
 	295: 'MicroSD Card', // "SD Card" -> "MicroSD Card"
+	297: 'Bluetooth', // "Bluetooth Settings" -> "Bluetooth" (fits 134px top bar)
 	298: 'Bluetooth', // "Bluetooth Toggle" -> "Bluetooth"
 	299: 'Enabled', // "Bluetooth Enabled" -> "Enabled"
 	300: 'Disabled', // "Bluetooth Disabled" -> "Disabled"
@@ -168,10 +170,11 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	315: '3 (55% Med)', // "3" -> "3 (55% Med)"
 	316: '4 (65% High)', // "4" -> "4 (65% High)"
 	317: '5 (80% Max)', // "5" -> "5 (80% Max)"
-	318: 'Power Off Settings', // "Shutdown Settings" -> "Power Off Settings"
+	318: 'Power Settings', // "Shutdown Settings" -> "Power Settings" (fits 134px top bar)
 	319: 'Sleep Timer', // "Power Off Timers" (定时关机) -> "Sleep Timer"
 	326: 'Idle Power Off', // "Power-saving Shutdown" (省电关机) -> "Idle Power Off"
 	333: 'Set Time', // "Clock Setting" -> "Set Time"
+	334: 'Screensaver', // "Screensaver Timeout" -> "Screensaver" (fits 134px top bar)
 	336: '5 Seconds', // "15 Seconds" -> "5 Seconds" (paired with 0x556BA 15s -> 5s battery patch)
 	338: '1 Minute', // "1 Minutes" (grammar error) -> "1 Minute"
 	342: 'Always On', // "Screen Always On" -> "Always On"
@@ -181,9 +184,10 @@ export const ENGLISH_STRING_FIXES: Readonly<Record<number, string>> = {
 	365: 'Nederlands', // "Hollands" -> "Nederlands"
 	367: 'Čeština', // "Číština" (Czech mistranslated as "Chinese" in Czech!) -> "Čeština"
 	371: 'About Device', // "Information" (产品信息) -> "About Device"
+	372: 'Audio Formats', // "Supported Audio Formats" -> "Audio Formats" (fits 134px top bar)
 	373: 'Factory Reset', // "Reset All Settings" -> "Factory Reset"
-	374: 'Format Internal Storage', // "Format Disk" -> "Format Internal Storage"
-	375: 'Format MicroSD Card', // "Format TF Card" -> "Format MicroSD Card"
+	374: 'Format Internal', // "Format Disk" -> "Format Internal" (fits 134px top bar)
+	375: 'Format MicroSD', // "Format TF Card" -> "Format MicroSD" (fits 134px top bar)
 	376: 'E-Book Settings', // "Text Settings   " (trailing spaces)
 	377: 'Go to Page', // "Page selection" -> "Go to Page"
 	378: 'Save Bookmark', // "Save BookMark"
@@ -1686,26 +1690,56 @@ export class StringExtractor {
 		//       8. Mod 0 low-battery cutoff debounce (0x030665AE, foff 0x3FD7A):
 		//          raise consecutive <3450mV sample count from 20 (~2s) -> 60 (~6s) to ride out transient BT TX dips.
 		if (this.firmware.length > 0x9e050) {
-			// 7v.1 Top-bar header rects -> x=65 (0x41), w=134 (0x86), plus Mod 84 h=12 -> h=16
+			// 7v.1 All 35 global top-bar header rects -> x=65 (0x41), w=134 (0x86) [x=65..198], plus h=12 -> h=16
 			const topBarHeaderSites: Array<[number, number, number?]> = [
-				// Mod 84 (Paired Devices / Scan Devices / Scanning... / Connecting...)
-				[0x916ea, 0x916f0, 0x916e8],
-				[0x91712, 0x91716, 0x9170e],
-				[0x917f6, 0x917fc, 0x917f4],
-				[0x9180c, 0x91812, 0x9180a],
-				// Mod 27 (Bluetooth Volume / Player Volume banners)
+				// Mod 5 (Charging screen)
+				[0x581b2, 0x581c2],
+				[0x582fc, 0x58302],
+				// Mod 9 (USB Mode / USB DAC / USB DAC Volume)
+				[0x7f5fc, 0x7f602],
+				[0x7f6ce, 0x7f6d4],
+				[0x7f746, 0x7f74c],
+				[0x7fdbe, 0x7fdce],
+				[0x7ff14, 0x7ff24],
+				[0x8001e, 0x8002e],
+				// Mod 21 (Main Menu)
+				[0x81f14, 0x81f1a],
+				// Mod 22 (Media Library)
+				[0x82974, 0x8297a],
+				// Mod 23 (File Browser / Folders / Playlists)
+				[0x8593e, 0x85944],
+				[0x859aa, 0x859b0],
+				[0x85a14, 0x85a1c],
+				// Mod 25 & Mod 26 (Favorites, stock x=8)
+				[0x87134, 0x8713a],
+				[0x8756c, 0x87572],
+				// Mod 27 (Now Playing BT Volume / Player Volume banners)
 				[0x8adbe, 0x8adc4],
 				[0x8add4, 0x8adda],
 				[0x8aed4, 0x8aeda],
 				[0x8aeea, 0x8aef0],
-				// Mod 32 (Settings / Playback Settings / Submenus / Volume Limit / Custom EQ)
+				// Mod 28 (FM Radio centered headers)
+				[0x8ca80, 0x8ca86],
+				[0x8cc14, 0x8cc26],
+				[0x8ceda, 0x8ceea],
+				// Mod 30 (E-Book centered header)
+				[0x8f86c, 0x8f872],
+				// Mod 31 (Recorder)
+				[0x97542, 0x97548],
+				// Mod 32 (Settings / Play Settings / Submenus / Brightness / Volume Limit / Custom EQ)
 				[0x9a392, 0x9a398],
 				[0x9a3b2, 0x9a3b8],
 				[0x9a3c8, 0x9a3d2],
 				[0x9aa0c, 0x9aa12],
 				[0x9aa42, 0x9aa48],
+				[0x9d1dc, 0x9d1ee, 0x9d1da],
 				[0x9d2f2, 0x9d2f8],
-				[0x9e040, 0x9e046]
+				[0x9e040, 0x9e046],
+				// Mod 84 (Bluetooth: Paired Devices / Scan Devices / Scanning... / Connecting...)
+				[0x916ea, 0x916f0, 0x916e8],
+				[0x91712, 0x91716, 0x9170e],
+				[0x917f6, 0x917fc, 0x917f4],
+				[0x9180c, 0x91812, 0x9180a]
 			];
 			for (const [wOff, xOff, hOff] of topBarHeaderSites) {
 				const isStockW =
@@ -1720,7 +1754,7 @@ export class StringExtractor {
 					this.firmware[wOff + 3] === 0x02;
 				if (
 					(isStockW || isPatchedW) &&
-					(this.firmware[xOff] === 0x00 || this.firmware[xOff] === 0x41) &&
+					(this.firmware[xOff] === 0x00 || this.firmware[xOff] === 0x08 || this.firmware[xOff] === 0x41) &&
 					this.firmware[xOff + 1] === 0x20
 				) {
 					this.firmware.set([0x4f, 0xf0, 0x86, 0x02], wOff); // mov.w r2, #134

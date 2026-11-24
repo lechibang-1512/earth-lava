@@ -80,10 +80,10 @@ Key ARM Cortex-M3 (Thumb-2 LE) modules used throughout `4.0.1` (`91` overlays to
 
 ### 2.8 Bluetooth & Top-Bar Overlapping Text + BT Sudden-Shutdown Fixes (`7v`)
 * **Overlapping Text Fixes (All In-Place):**
-  1. **Top-Bar Header Clamping (`15` sites across `Mod 84`, `Mod 27`, `Mod 32`):**
+  1. **Global Top-Bar Header Clamping (`36` sites across `Mod 5, 9, 21, 22, 23, 25, 26, 27, 28, 30, 31, 32, 84`):**
      * Top status bar geometry (`320×170`, `y = 0..19`): Volume (`x = 23..47`), Headphone icon (`x = 49..63`), **Clear Center Gap (`x = 65..198`)**, BT icon (`x = 200..210`), MicroSD icon (`x = 218..226`), Repeat icon (`x = 234..249`, Now Playing), Battery % (`x = 259..283`), Battery icon (`x = 288..307`).
-     * Stock `Mod 84` (`4` sites), `Mod 27` (`4` sites), and `Mod 32` (`7` sites) centered titles in `(x=0, y=3, w=320)`, smashing any title `> 80 px` straight into the BT icon at `x = 200` (and SD icon at `x = 218`).
-     * Patched all 15 `DrawStringInRect` calls in-place to **`(x=65, y=3, w=134)`** (`x = 65..198`), fixed `Mod 84`'s header height from `h = 12` → `h = 16` (preventing descender clipping), and shortened Japanese `[302]` `"ペアリング済み機器"` (`144 px`) → **`"ペア済み機器"`** (`96 px`).
+     * Stock firmware centered titles in `(x=0, y=3, w=320)`, smashing any title `> 80 px` straight into the BT icon at `x = 200` (and SD icon at `x = 218`) across Main Menu, Media Library, File Browser, Favorites, USB Mode/DAC, Settings, and Bluetooth.
+     * Patched all 36 `DrawStringInRect` top-bar calls in-place to **`(x=65, y=3, w=134)`** (`x = 65..198`), fixed `h = 12` → `h = 16` where needed, shortened long English title-bar labels to `<= 16` chars (`Play Settings`, `Album Art`, `Vol Button Swap`, `Power Settings`, `Screensaver`, `Audio Formats`, `Format Internal`, `Format MicroSD`, `Update Library`, `USB Storage`, `BT Volume`, `Bluetooth`), and shortened Japanese `[302]` `"ペアリング済み機器"` (`144 px`) → **`"ペア済み機器"`** (`96 px`).
   2. **`Mod 84` Marquee Scroll Ghosting (`0x0307B870`, `foff 0x91694`):** Changed `add.w r5, r9, #101` → `add.w r5, r9, #99` (`x = 28..127` = `100 px` inclusive) to match `fw_pic[141]` (`SEL_ICONPART0`, `100×40`) so marquee erase leaves zero edge ghost pixels.
   3. **`Mod 84` Marquee Scroll Color (`0x0307BEA8`, `foff 0x91CCC`):** Changed `ldr r0, [pc, #700]` (`[0x0301C062]` unselected color) → `ldr r0, [pc, #708]` (`[0x0301C060]` selected color).
   4. **`Mod 84` Empty Scan List Ghost Row (`0x0307BB54..0x0307BB69`, `foff 0x91978..0x9198D`):** Guarded `device_count == 0` → `beq.n 0x0307BB4E` (`b.w 0x0307BE18`) so an empty scan list no longer draws a stale row 0.
