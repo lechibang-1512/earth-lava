@@ -1637,6 +1637,94 @@ export class StringExtractor {
 			}
 		}
 
+		// 7u. USB DAC Quiet Volume & Broken UAC 1.0 Feature Unit Fix (Mod 11 + Mod 0 + Mod 32):
+		//     Stock Mod 11 reported UAC 1.0 GET_MIN=0x8000 (-128 dB), GET_MAX=0x80FF (-127 dB), GET_CUR=0x80FF (-127 dB),
+		//     breaking host OS mixers (ALSA/PipeWire/Android/Windows) and only accepting 0x8000..0x80FF in SET_CUR.
+		//     Meanwhile Mod 32 FactoryReset defaulted USB DAC hardware volume gSysConfig[20] to 40/120 (-41 dB) and
+		//     Mod 0 CS43131_SetVolume_UsbDac (0x03062000) capped 120/120 at -1.0 dB (reg=2) instead of 0.0 dB (reg=0).
+		//     Fixes (keeping Mod 11 PCM scaler @ 0x0307CB38 active, no bypass):
+		//       - UAC Feature Unit: GET_MIN=-60.0 dB (0xC400), GET_MAX=0.0 dB (0x0000), GET_RES=1.0 dB (0x0100),
+		//         GET_CUR returns actual current signed 8.8 dB from [0x0301E9A0] ((vol - 60) << 8)
+		//       - UAC SET_CUR @ 0x0307C788: decodes signed 16-bit LE UAC dB (-60..0 dB) -> [0x0301E9A0] = 0..60 cleanly
+		//       - Mod 0 CS43131_SetVolume_UsbDac @ 0x03062042..0x03062049: 120 - vol (true 0.0 dB full scale at 120/120)
+		//       - Mod 32 FactoryReset @ 0x0307E5E8: default gSysConfig[20] = 100/120 (-10 dB) instead of 40/120 (-41 dB)
+		if (
+			this.firmware.length > 0x9c5b8 &&
+			((this.firmware[0x7d9f2] === 0x48 && this.firmware[0x7d9f3] === 0xf2 && this.firmware[0x7d9f4] === 0xff && this.firmware[0x7d9f5] === 0x01) ||
+				(this.firmware[0x7d9f2] === 0x40 && this.firmware[0x7d9f3] === 0xf2 && this.firmware[0x7d9f4] === 0x00 && this.firmware[0x7d9f5] === 0x01))
+		) {
+			// 1. Mod 11 GET_MAX (0x0307C912, foff 0x7D9F2): movw r1, #0x80ff -> movw r1, #0x0000 (0.00 dB)
+			this.firmware.set([0x40, 0xf2, 0x00, 0x01], 0x7d9f2);
+			// 2. Mod 11 GET_CUR branch target (0x0307C932, foff 0x7DA12): beq 0x0307c94c -> beq 0x0307c94a
+			this.firmware.set([0x0a, 0xd0], 0x7da12);
+			// 3. Mod 11 GET_RES (0x0307C940..0x0307C949) + GET_CUR (0x0307C94A..0x0307C953), foff 0x7DA20..0x7DA33
+			this.firmware.set(
+				[
+					0x40, 0xf2, 0x00, 0x10, // 0x0307c940: movw r0, #0x0100 (1.00 dB resolution)
+					0x00, 0x90,             // 0x0307c944: str r0, [sp, #0]
+					0x0b, 0xe0,             // 0x0307c946: b.n 0x0307c960 (send 2 bytes from sp)
+					0x00, 0xbf,             // 0x0307c948: nop
+					0x69, 0x4a,             // 0x0307c94a: ldr r2, [pc, #0x1a4] ([0x0307caf0] = 0x0301e9a0)
+					0x10, 0x78,             // 0x0307c94c: ldrb r0, [r2, #0]    (current vol 0..60, init 60)
+					0x3c, 0x38,             // 0x0307c94e: subs r0, #60         (-60..0)
+					0x00, 0x02,             // 0x0307c950: lsls r0, r0, #8      (signed 8.8 dB: 0xC400..0x0000)
+					0x00, 0x90              // 0x0307c952: str r0, [sp, #0]     -> falls into 0x0307c954 send
+				],
+				0x7da20
+			);
+			// 4. Mod 11 GET_MIN (0x0307C96A, foff 0x7DA4A): mov.w r0, #0x8000 -> movw r0, #0xc400 (-60.00 dB)
+			this.firmware.set([0x4c, 0xf2, 0x00, 0x40], 0x7da4a);
+			// 5. Mod 11 SET_CUR (0x0307C788..0x0307C7F1, foff 0x7D868..0x7D8D1, 106 bytes)
+			const setCurCode = new Uint8Array([
+				0x40, 0x68,             // 0x0307c788: ldr r0, [r0, #4]      (USB data ptr)
+				0xb0, 0xf9, 0x00, 0x00, // 0x0307c78a: ldrsh.w r0, [r0, #0]  (signed 16-bit LE UAC dB)
+				0x43, 0xf6, 0x80, 0x41, // 0x0307c78e: movw r1, #0x3c80      (+60.5 dB for round-to-nearest)
+				0x40, 0x18,             // 0x0307c792: adds r0, r0, r1       (0xC400->128, 0x0000->15488)
+				0x00, 0x28,             // 0x0307c794: cmp r0, #0
+				0xb8, 0xbf,             // 0x0307c796: it lt
+				0x00, 0x20,             // 0x0307c798: movlt r0, #0          (clamp <= -60 dB / 0x8000 to 0)
+				0x00, 0x12,             // 0x0307c79a: asrs r0, r0, #8       (0..60)
+				0x3c, 0x28,             // 0x0307c79c: cmp r0, #60
+				0xc8, 0xbf,             // 0x0307c79e: it gt
+				0x3c, 0x20,             // 0x0307c7a0: movgt r0, #60         (clamp >= 0 dB to 60)
+				0x10, 0x70,             // 0x0307c7a2: strb r0, [r2, #0]     ([0x0301e9a0] = 0..60)
+				0x00, 0x28,             // 0x0307c7a4: cmp r0, #0
+				0x0c, 0xbf,             // 0x0307c7a6: ite eq
+				0x00, 0x25,             // 0x0307c7a8: moveq r5, #0
+				0x64, 0x25,             // 0x0307c7aa: movne r5, #100
+				0x25, 0x70,             // 0x0307c7ac: strb r5, [r4, #0]
+				0x53, 0x60,             // 0x0307c7ae: str r3, [r2, #4]      ([0x0301e9a4] = 1)
+				0x70, 0xbd              // 0x0307c7b0: pop {r4, r5, r6, pc}
+			]);
+			this.firmware.set(setCurCode, 0x7d868);
+			for (let p = 0x7d868 + setCurCode.length; p < 0x7d8d2; p += 2) {
+				this.firmware[p] = 0x00;
+				this.firmware[p + 1] = 0xbf; // nop padding
+			}
+			// 6. Mod 0 CS43131_SetVolume_UsbDac (0x03062042..0x03062049, foff 0x3B80E..0x3B815):
+			//    vol=4: 0x79 -> 0x77, vol>=5: rsb r4, r0, #122 -> #120 (true 0.0 dB at 120/120)
+			if (
+				(this.firmware[0x3b80e] === 0x79 || this.firmware[0x3b80e] === 0x77) &&
+				this.firmware[0x3b80f] === 0x24 &&
+				this.firmware[0x3b812] === 0xc0 &&
+				this.firmware[0x3b813] === 0xf1 &&
+				(this.firmware[0x3b814] === 0x7a || this.firmware[0x3b814] === 0x78) &&
+				this.firmware[0x3b815] === 0x04
+			) {
+				this.firmware[0x3b80e] = 0x77;
+				this.firmware[0x3b814] = 0x78;
+			}
+			// 7. Mod 32 FactoryReset gSysConfig[20] (0x0307E5E8, foff 0x9C5B4): default 40 -> 100 (-10 dB)
+			if (
+				(this.firmware[0x9c5b4] === 0x28 || this.firmware[0x9c5b4] === 0x64) &&
+				this.firmware[0x9c5b5] === 0x20 &&
+				this.firmware[0x9c5b6] === 0x28 &&
+				this.firmware[0x9c5b7] === 0x75
+			) {
+				this.firmware[0x9c5b4] = 0x64;
+			}
+		}
+
 		// 8. Restrict Languages to Only English (lang=2) and Japanese (lang=3)
 		this.restrictToEnglishAndJapanese();
 	}
