@@ -730,7 +730,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
             const addr = SMALL_BASE + uni * SMALL_STRIDE;
             if (addr + SMALL_STRIDE > firmwareData.length) continue;
 
-            const chunk = firmwareData.slice(addr, addr + SMALL_STRIDE);
+            const chunk = firmwareData.subarray(addr, addr + SMALL_STRIDE);
             if (isDataEmpty(chunk)) continue;
 
             try {
@@ -749,7 +749,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
             const addr = LARGE_BASE + (uni - 0x4e00) * LARGE_STRIDE;
             if (addr + LARGE_STRIDE > firmwareData.length) continue;
 
-            const chunk = firmwareData.slice(addr, addr + LARGE_STRIDE);
+            const chunk = firmwareData.subarray(addr, addr + LARGE_STRIDE);
             if (isDataEmpty(chunk)) continue;
 
             try {
@@ -828,7 +828,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
             const addr = SMALL_BASE + uni * SMALL_STRIDE;
             if (addr + SMALL_STRIDE > firmwareData.length) continue;
 
-            const chunk = firmwareData.slice(addr, addr + SMALL_STRIDE);
+            const chunk = firmwareData.subarray(addr, addr + SMALL_STRIDE);
             if (isDataEmpty(chunk)) continue;
 
             try {
@@ -852,7 +852,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
             const addr = LARGE_BASE + (uni - 0x4e00) * LARGE_STRIDE;
             if (addr + LARGE_STRIDE > firmwareData.length) continue;
 
-            const chunk = firmwareData.slice(addr, addr + LARGE_STRIDE);
+            const chunk = firmwareData.subarray(addr, addr + LARGE_STRIDE);
             if (isDataEmpty(chunk)) continue;
 
             try {
@@ -892,10 +892,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
           offset: number;
         };
 
-        // Get Part 5 data (offset is relative to Part 5)
+        // Get Part 5 data view (offset is relative to Part 5)
         const part5Offset = readU32LE(firmwareData, 0x14c);
         const part5Size = readU32LE(firmwareData, 0x150);
-        const part5Data = firmwareData.slice(
+        const part5Data = firmwareData.subarray(
           part5Offset,
           part5Offset + part5Size,
         );
@@ -989,7 +989,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
           id,
           message: `Verifying ${imageName}...`,
         });
-        const writtenData = firmwareData.slice(
+        const writtenData = firmwareData.subarray(
           actualOffset,
           actualOffset + rawSize,
         );
@@ -1100,7 +1100,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
           firmwareData.set(rgb565Data, actualOffset);
 
           // Verify by reading back
-          const writtenData = firmwareData.slice(
+          const writtenData = firmwareData.subarray(
             actualOffset,
             actualOffset + rawSize,
           );
@@ -1170,10 +1170,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
           message: "Collecting image list...",
         });
 
-        // Extract Part 5 data for later use in ZIP processing
+        // Extract Part 5 data view for later use in ZIP processing
         const part5Offset = readU32LE(firmware, 0x14c);
         const part5Size = readU32LE(firmware, 0x150);
-        const part5Data = firmware.slice(
+        const part5Data = firmware.subarray(
           part5Offset,
           part5Offset + part5Size,
         );
@@ -1212,9 +1212,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>): Promise<void> => {
             });
           }
 
-          // Extract RGB565 data from Part 5
+          // Extract RGB565 data view from Part 5
           const rawSize = img.width * img.height * 2;
-          const rawRgb565 = part5Data.slice(img.offset!, img.offset! + rawSize);
+          const rawRgb565 = part5Data.subarray(img.offset!, img.offset! + rawSize);
 
           // Convert to BMP
           const bmpData = convertToBmp(rawRgb565, img.width, img.height);

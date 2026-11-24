@@ -74,7 +74,7 @@ export function restrideToBmp(raw_data: Uint8Array, width: number, height: numbe
 		const srcEnd = srcStart + srcStride;
 		const dstStart = y * dstStride;
 
-		output.set(paddedData.slice(srcStart, srcEnd), dstStart);
+		output.set(paddedData.subarray(srcStart, srcEnd), dstStart);
 		// Padding is already zeros from initialization
 	}
 
@@ -94,46 +94,30 @@ export function createBmpHeader(width: number, height: number): Uint8Array {
 	const fileSize = headersSize + imageSize;
 
 	const header = new Uint8Array(headersSize);
-	let offset = 0;
+	const view = new DataView(header.buffer, header.byteOffset, headersSize);
 
-	// File header
-	const fileHeader = new Uint8Array([
-		0x42,
-		0x4d, // 'BM'
-		...writeU32LE(fileSize),
-		0x00,
-		0x00,
-		0x00,
-		0x00, // Reserved
-		...writeU32LE(headersSize) // Offset to pixel data
-	]);
-	header.set(fileHeader, offset);
-	offset += 14;
+	// File header (14 bytes)
+	header[0] = 0x42; // 'B'
+	header[1] = 0x4d; // 'M'
+	view.setUint32(2, fileSize, true);
+	// reserved 4 bytes at offset 6 are 0
+	view.setUint32(10, headersSize, true); // Offset to pixel data
 
-	// DIB header (BITMAPINFOHEADER)
-	const dibHeader = new Uint8Array([
-		...writeU32LE(40), // biSize
-		...writeI32LE(width), // biWidth
-		...writeI32LE(-height), // biHeight (negative = top-down)
-		...writeU16LE(1), // biPlanes
-		...writeU16LE(16), // biBitCount
-		...writeU32LE(3), // biCompression (BI_BITFIELDS)
-		...writeU32LE(imageSize), // biSizeImage
-		...writeI32LE(2835), // biXPelsPerMeter (72 DPI)
-		...writeI32LE(2835), // biYPelsPerMeter
-		...writeU32LE(0), // biClrUsed
-		...writeU32LE(0) // biClrImportant
-	]);
-	header.set(dibHeader, offset);
-	offset += 40;
+	// DIB header (BITMAPINFOHEADER - 40 bytes at offset 14)
+	view.setUint32(14, 40, true);
+	view.setInt32(18, width, true);
+	view.setInt32(22, -height, true); // negative = top-down
+	view.setUint16(26, 1, true); // biPlanes
+	view.setUint16(28, 16, true); // biBitCount
+	view.setUint32(30, 3, true); // biCompression = BI_BITFIELDS
+	view.setUint32(34, imageSize, true);
+	view.setInt32(38, 2835, true); // biXPelsPerMeter
+	view.setInt32(42, 2835, true); // biYPelsPerMeter
 
-	// Color masks (RGB565)
-	const colorMasks = new Uint8Array([
-		...writeU32LE(0xf800), // Red mask
-		...writeU32LE(0x07e0), // Green mask
-		...writeU32LE(0x001f) // Blue mask
-	]);
-	header.set(colorMasks, offset);
+	// Color masks (RGB565 - 12 bytes at offset 54)
+	view.setUint32(54, 0xf800, true); // Red
+	view.setUint32(58, 0x07e0, true); // Green
+	view.setUint32(62, 0x001f, true); // Blue
 
 	return header;
 }

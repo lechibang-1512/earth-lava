@@ -329,10 +329,10 @@ describe('Concurrent Modification Tests', () => {
 			);
 
 			// Write from extractor1
-			extractor1.replaceFontFromPixels(0x0041, 'SMALL', pixels);
+			extractor1.replaceFontFromPixels(0x0041, 'LARGE', pixels);
 
 			// Read from extractor2 - should see the change
-			const readPixels = extractor2.readFontAsPixels(0x0041, 'SMALL');
+			const readPixels = extractor2.readFontAsPixels(0x0041, 'LARGE');
 
 			expect(readPixels).toEqual(pixels);
 		});
@@ -363,12 +363,12 @@ describe('Concurrent Modification Tests', () => {
 				Array.from({ length: 16 }, (_, x) => x === 14)
 			);
 
-			extractor1.replaceFontFromPixels(0x0041, 'SMALL', pixels1); // 'A'
-			extractor2.replaceFontFromPixels(0x0042, 'SMALL', pixels2); // 'B'
+			extractor1.replaceFontFromPixels(0x0041, 'LARGE', pixels1); // 'A'
+			extractor2.replaceFontFromPixels(0x0042, 'LARGE', pixels2); // 'B'
 
 			// Verify both writes persisted
-			const readA = extractor1.readFontAsPixels(0x0041, 'SMALL');
-			const readB = extractor2.readFontAsPixels(0x0042, 'SMALL');
+			const readA = extractor1.readFontAsPixels(0x0041, 'LARGE');
+			const readB = extractor2.readFontAsPixels(0x0042, 'LARGE');
 
 			expect(readA).toEqual(pixels1);
 			expect(readB).toEqual(pixels2);
@@ -651,22 +651,22 @@ describe('Property-Based Tests for Font Encoding/Decoding', () => {
 
 					// Decode using FontExtractor
 					const firmware = new Uint8Array(0x500000);
-					firmware.set(encoded, 0x100000);
-					firmware[0x080000] = lookupVal;
+					firmware.set(encoded, 0x200000);
+					firmware[0x080000 + (0x4e00 >> 3)] = lookupVal;
 
 					const addresses: FirmwareAddresses = {
 						SMALL_BASE: 0x100000,
 						LARGE_BASE: 0x200000,
 						LOOKUP_TABLE: 0x080000,
 						confidence: {
-							smallFontValid: 1,
-							largeFontValid: 0,
+							smallFontValid: 0,
+							largeFontValid: 1,
 							movw0042Count: 0
 						}
 					};
 
 					const extractor = new FontExtractor(firmware, addresses);
-					const decodedPixels = extractor.readFontAsPixels(0x0000, 'SMALL');
+					const decodedPixels = extractor.readFontAsPixels(0x4e00, 'LARGE');
 
 					// Verify round-trip
 					expect(decodedPixels).toEqual(originalPixels);
@@ -744,7 +744,7 @@ describe('Property-Based Tests for Font Encoding/Decoding', () => {
 					}
 
 					const rowBits: boolean[] = [];
-					for (let bit = 15; bit > 0; bit--) {
+					for (let bit = 15; bit >= 0; bit--) {
 						rowBits.push(((finalPixel >> bit) & 1) === 1);
 					}
 					decodedPixels.push(rowBits);
@@ -791,22 +791,22 @@ describe('Property-Based Tests for Font Encoding/Decoding', () => {
 			// Encode and decode
 			const encoded = encodeV8(pixels, lookupVal);
 			const firmware = new Uint8Array(0x500000);
-			firmware.set(encoded, 0x100000);
-			firmware[0x080000] = lookupVal;
+			firmware.set(encoded, 0x200000);
+			firmware[0x080000 + (0x4e00 >> 3)] = lookupVal;
 
 			const addresses: FirmwareAddresses = {
 				SMALL_BASE: 0x100000,
 				LARGE_BASE: 0x200000,
 				LOOKUP_TABLE: 0x080000,
 				confidence: {
-					smallFontValid: 1,
-					largeFontValid: 0,
+					smallFontValid: 0,
+					largeFontValid: 1,
 					movw0042Count: 0
 				}
 			};
 
 			const extractor = new FontExtractor(firmware, addresses);
-			const decodedPixels = extractor.readFontAsPixels(0x0000, 'SMALL');
+			const decodedPixels = extractor.readFontAsPixels(0x4e00, 'LARGE');
 
 			// Verify the pattern is preserved
 			expect(decodedPixels).toEqual(pixels);

@@ -883,22 +883,21 @@ export function discoverPatchesBySignature(data: Uint8Array): {
 } | null {
 	const blInstructions: Array<{ blAddr: number; target: number }> = [];
 
-	// Find all BL instructions
-	for (let i = 0; i < data.length - 4; i += 2) {
+	// Find all BL instructions in the code region (FLAC is in 0x80000-0x100000, Menu in 0x30000-0x50000)
+	const scanEnd = Math.min(0x150000, data.length - 4);
+	for (let i = 0; i < scanEnd; i += 2) {
 		const hw1 = data[i] | (data[i + 1] << 8);
 		const hw2 = data[i + 2] | (data[i + 3] << 8);
 
 		if ((hw1 & 0xf800) === 0xf000 && (hw2 & 0xd000) === 0xd000) {
-			const blBytes = data.slice(i, i + 4);
+			const blBytes = data.subarray(i, i + 4);
 			const target = decodeBlTarget(i, blBytes);
 			if (target >= 0 && target < data.length) {
 				// Check if target has our patch code signature
 				// Try a few offsets in case there's padding before the MOVW instructions
-				let found = false;
 				for (const offset of [0, 2, 4, 6, 8]) {
 					if (isPatchCodeSignature(data, target + offset)) {
 						blInstructions.push({ blAddr: i, target: target + offset });
-						found = true;
 						break;
 					}
 				}

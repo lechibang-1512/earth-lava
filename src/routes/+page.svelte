@@ -120,6 +120,19 @@
     (e.target as HTMLInputElement).value = "";
   }
 
+  async function loadEchoMiniV390() {
+    try {
+      const res = await fetch('/HIFIEC39.IMG');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const file = new File([blob], 'HIFIEC39.IMG', { type: 'application/octet-stream' });
+      await fwState.loadFirmware(file);
+    } catch (err) {
+      console.error('Failed to load bundled HIFIEC39.IMG:', err);
+      fileInput?.click();
+    }
+  }
+
   async function handleEditFileSelect(e: Event) {
     const files = Array.from((e.target as HTMLInputElement).files ?? []);
     if (!files.length) return;
@@ -202,6 +215,11 @@
       <p class="landing-sub">firmware image editor for snowsky echo &amp; echo mini</p>
       <div class="landing-divider"></div>
       <div class="landing-cards">
+        <button class="lcard" onclick={loadEchoMiniV390}>
+          <div class="lcard-icon"><i class="fa-solid fa-bolt"></i></div>
+          <div class="lcard-title">load echo mini v3.9.0</div>
+          <div class="lcard-desc">instant-load your device's <code>HIFIEC39.IMG</code> firmware</div>
+        </button>
         <button class="lcard" onclick={() => fileInput?.click()}>
           <div class="lcard-icon"><i class="fa-solid fa-pen-to-square"></i></div>
           <div class="lcard-title">customize firmware</div>

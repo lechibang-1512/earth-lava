@@ -23,28 +23,60 @@ export function convertToBmp(
 		return null;
 	}
 
-	const expectedSize = width * height * 2;
-	let paddedData = rawData;
+	const headersSize = 14 + 40 + 12; // 66 bytes
+	const srcStride = width * 2;
+	const dstStride = (srcStride + 3) & ~3; // Round up to multiple of 4
+	const imageSize = dstStride * height;
+	const fileSize = headersSize + imageSize;
 
-	// Pad to expected size if needed
-	if (rawData.length < expectedSize) {
-		paddedData = new Uint8Array(expectedSize);
-		paddedData.set(rawData);
+	// Single allocation for the entire BMP file
+	const result = new Uint8Array(fileSize);
+	const view = new DataView(result.buffer, result.byteOffset, fileSize);
+
+	// 1. BMP File Header (14 bytes)
+	result[0] = 0x42; // 'B'
+	result[1] = 0x4d; // 'M'
+	view.setUint32(2, fileSize, true);
+	view.setUint32(10, headersSize, true);
+
+	// 2. DIB Header (BITMAPINFOHEADER - 40 bytes)
+	view.setUint32(14, 40, true);
+	view.setInt32(18, width, true);
+	view.setInt32(22, -height, true); // negative = top-down
+	view.setUint16(26, 1, true); // biPlanes
+	view.setUint16(28, 16, true); // biBitCount
+	view.setUint32(30, 3, true); // biCompression = BI_BITFIELDS
+	view.setUint32(34, imageSize, true);
+	view.setInt32(38, 2835, true); // biXPelsPerMeter
+	view.setInt32(42, 2835, true); // biYPelsPerMeter
+
+	// 3. Color Masks (RGB565 - 12 bytes)
+	view.setUint32(54, 0xf800, true); // Red
+	view.setUint32(58, 0x07e0, true); // Green
+	view.setUint32(62, 0x001f, true); // Blue
+
+	// 4. Copy and byte-swap pixel data directly into result (BE -> LE)
+	const rawLen = rawData.length;
+	let dstRowOffset = headersSize;
+
+	for (let y = 0; y < height; y++) {
+		const srcRowOffset = y * srcStride;
+		const copyLen = Math.min(srcStride, Math.max(0, rawLen - srcRowOffset));
+		const evenLen = copyLen & ~1;
+
+		for (let i = 0; i < evenLen; i += 2) {
+			const srcPos = srcRowOffset + i;
+			const dstPos = dstRowOffset + i;
+			result[dstPos] = rawData[srcPos + 1];
+			result[dstPos + 1] = rawData[srcPos];
+		}
+
+		if (copyLen > evenLen) {
+			result[dstRowOffset + evenLen] = rawData[srcRowOffset + evenLen];
+		}
+		// Row padding bytes are already zero-initialized
+		dstRowOffset += dstStride;
 	}
-
-	// 1. Byte swap (BE -> LE)
-	const pixelData = swapBytes16Bit(paddedData.slice(0, expectedSize));
-
-	// 2. Row alignment
-	const alignedData = restrideToBmp(pixelData, width, height);
-
-	// 3. Add BMP header
-	const header = createBmpHeader(width, height);
-
-	// Concatenate header and data
-	const result = new Uint8Array(header.length + alignedData.length);
-	result.set(header, 0);
-	result.set(alignedData, header.length);
 
 	return result;
 }

@@ -1533,9 +1533,13 @@ export class FirmwareState {
       // Get firmware from worker (single source of truth)
       const firmwareData = await this.getFirmwareFromWorker();
 
+      // Recompute the 4-byte Rockchip RKnano CRC32 trailer (poly 0x04C10DB7) at EOF - 4
+      const { updateFirmwareCrc32 } = await import("./utils/crc.js");
+      const crc = updateFirmwareCrc32(firmwareData);
+
       const filename = `${this.loadedFileName}_modified.img`;
       await fileIO.writeFile(filename, firmwareData);
-      this.statusMessage = `Firmware exported as ${filename}`;
+      this.statusMessage = `Firmware exported as ${filename} (CRC32: 0x${crc.toString(16)})`;
     } catch (err) {
       this.showWarningDialog("Export Error", `Failed to export firmware: ${err instanceof Error ? err.message : String(err)}`);
     } finally {

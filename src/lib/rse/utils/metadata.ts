@@ -87,25 +87,30 @@ export function findMetadataTableByRock26Anchor(
 	const rock26EntriesStart = rock26Offset + 32;
 	const anchorOffset = readU32LE(part5Data, rock26EntriesStart + 12);
 
-	// Search for all matching positions in Part 5
+	const b0 = anchorOffset & 0xff;
+	const b1 = (anchorOffset >> 8) & 0xff;
+	const b2 = (anchorOffset >> 16) & 0xff;
+	const b3 = (anchorOffset >> 24) & 0xff;
+
+	// Search for all matching positions in Part 5 (step by 2 to support both 2-byte and 4-byte aligned tables)
 	const matchingPositionsInPart5: number[] = [];
+	const maxPos = part5Data.length - METADATA_ENTRY_SIZE;
 
-	for (let pos = 0; pos < part5Data.length - METADATA_ENTRY_SIZE; pos += 4) {
-		try {
-			const entryOffset = readU32LE(part5Data, pos + 20);
+	for (let pos = 0; pos < maxPos; pos += 2) {
+		const off = pos + 20;
+		if (
+			part5Data[off] === b0 &&
+			part5Data[off + 1] === b1 &&
+			part5Data[off + 2] === b2 &&
+			part5Data[off + 3] === b3
+		) {
+			// Verify it's a valid metadata entry
+			const nameBytes = part5Data.subarray(pos + 32, pos + 96);
+			const name = decodeNullTerminatedASCII(nameBytes);
 
-			if (entryOffset === anchorOffset) {
-				// Verify it's a valid metadata entry
-				const nameBytes = part5Data.slice(pos + 32, pos + 96);
-				const nullIdx = nameBytes.indexOf(0);
-				const name = decodeNullTerminatedASCII(nameBytes);
-
-				if (name.endsWith('.BMP') && name.length >= 3) {
-					matchingPositionsInPart5.push(pos);
-				}
+			if (name.endsWith('.BMP') && name.length >= 3) {
+				matchingPositionsInPart5.push(pos);
 			}
-		} catch {
-			continue;
 		}
 	}
 
@@ -119,8 +124,8 @@ export function findMetadataTableByRock26Anchor(
 
 	while (tableStart >= METADATA_ENTRY_SIZE) {
 		const testPos = tableStart - METADATA_ENTRY_SIZE;
-		const testEntry = part5Data.slice(testPos, testPos + METADATA_ENTRY_SIZE);
-		const testName = decodeNullTerminatedASCII(testEntry.slice(32, 96));
+		const testEntry = part5Data.subarray(testPos, testPos + METADATA_ENTRY_SIZE);
+		const testName = decodeNullTerminatedASCII(testEntry.subarray(32, 96));
 
 		if (testName && testName.endsWith('.BMP') && testName.length >= 3 && isPrintable(testName)) {
 			tableStart = testPos;

@@ -27,6 +27,7 @@ import { convertToBmp, bmpToRgb565 } from '../utils/bitmap.js';
 import { sanitizeFilename } from '../utils/bytes.js';
 import { validateBitmapData } from '../utils/font-encoder.js';
 import { fileIO, type FileInput } from '../utils/file-io.js';
+import { updateFirmwareCrc32 } from '../utils/crc.js';
 import {
 	findMetadataTableByRock26Anchor,
 	parseMetadataTable,
@@ -676,6 +677,9 @@ export class ResourceExtractor {
 	 * @returns Modified firmware data
 	 */
 	getFirmwareData(): Uint8Array {
+		if (this.firmware.length >= 0x2000) {
+			updateFirmwareCrc32(this.firmware);
+		}
 		return this.firmware;
 	}
 }
