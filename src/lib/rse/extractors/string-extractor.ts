@@ -535,14 +535,25 @@ export class StringExtractor {
 	}
 
 	/**
+	 * Detect official V4.0.0 (HIFIEC40.IMG, build date 2026-10-20, SMALL_BASE = 0x0018C640)
+	 */
+	isV400(): boolean {
+		if (this.firmware.length < 0x200) return false;
+		const view = new DataView(this.firmware.buffer, this.firmware.byteOffset, this.firmware.byteLength);
+		return view.getUint32(0x78, true) === 0x0018c640;
+	}
+
+	/**
 	 * Apply all curated English (lang 2) and Japanese (lang 3) string fixes + verified binary optimizations
 	 */
 	applyEnglishFixes(): Array<{ id: number; before: string; after: string }> {
+		const is400 = this.isV400();
 		const currentEn = this.listStrings(2);
 		const changes: Array<{ id: number; before: string; after: string }> = [];
 
-		for (const [idStr, newText] of Object.entries(ENGLISH_STRING_FIXES)) {
+		for (const [idStr, rawText] of Object.entries(ENGLISH_STRING_FIXES)) {
 			const id = Number(idStr);
+			const newText = is400 && id === 94 ? 'M3U Playlists' : rawText;
 			const existing = currentEn[id]?.text ?? '';
 			if (existing !== newText) {
 				this.replaceString(id, newText, 2);
@@ -551,8 +562,9 @@ export class StringExtractor {
 		}
 
 		const currentJa = this.listStrings(3);
-		for (const [idStr, newText] of Object.entries(JAPANESE_STRING_FIXES)) {
+		for (const [idStr, rawText] of Object.entries(JAPANESE_STRING_FIXES)) {
 			const id = Number(idStr);
+			const newText = is400 && id === 94 ? 'M3Uプレイリスト' : rawText;
 			const existing = currentJa[id]?.text ?? '';
 			if (existing !== newText) {
 				this.replaceString(id, newText, 3);
@@ -565,7 +577,9 @@ export class StringExtractor {
 	}
 
 	/**
-	 * Apply an ECPATCH1 binary patch buffer (e.g., HIFIEC58.ecpatch for 16-bit Ogg Vorbis + 300MHz clock + Opus 1.5.2)
+	 * Apply an ECPATCH1 binary patch buffer (e.g., HIFIEC58.ecpatch for 16-bit Ogg Vorbis + Opus 1.5.2).
+	 * On V4.0.0 (HIFIEC40.IMG), automatically relocates the bit-identical Mod 74 (Opus) & Mod 77 (16-bit Vorbis)
+	 * payloads by +0x2E14 and applies V4.0.0-rebased hooks for Sniffer, OggTags, OggCover, OPUS badges, and WMA->OPU tables.
 	 */
 	applyEcPatch(patchBytes: Uint8Array): number {
 		if (patchBytes.length < 80) return 0;
@@ -575,32 +589,143 @@ export class StringExtractor {
 		}
 		const view = new DataView(patchBytes.buffer, patchBytes.byteOffset, patchBytes.byteLength);
 		const nChunks = view.getUint32(76, true);
+		const is400 = this.isV400();
 		let pos = 80;
 		let totalBytes = 0;
+
+		if (!is400) {
+			for (let i = 0; i < nChunks; i++) {
+				const off = view.getUint32(pos, true);
+				const len = view.getUint32(pos + 4, true);
+				pos += 8;
+				if (off + len <= this.firmware.length) {
+					this.firmware.set(patchBytes.subarray(pos, pos + len), off);
+					totalBytes += len;
+				}
+				pos += len;
+			}
+			return totalBytes;
+		}
+
+		// V4.0.0 relocation: copy Mod 74 (0x1039c0..0x120440) and Mod 77 (0x142284..0x15e9e0) shifted by +0x2E14
+		const CODEC_DELTA = 0x2e14;
 		for (let i = 0; i < nChunks; i++) {
 			const off = view.getUint32(pos, true);
 			const len = view.getUint32(pos + 4, true);
-			pos += 8;
-			if (off + len <= this.firmware.length) {
-				this.firmware.set(patchBytes.subarray(pos, pos + len), off);
+			const payload = patchBytes.subarray(pos + 8, pos + 8 + len);
+			pos += 8 + len;
+			const inMod74 = off >= 0x1039c0 && off + len <= 0x120440;
+			const inMod77 = off >= 0x142284 && off + len <= 0x15e9e0;
+			if ((inMod74 || inMod77) && off + CODEC_DELTA + len <= this.firmware.length) {
+				this.firmware.set(payload, off + CODEC_DELTA);
 				totalBytes += len;
 			}
-			pos += len;
 		}
+
+		// V4.0.0 Opus Hook 1: Extension lists "WMA" -> "OPU" (Mod 0 data x4, Mod 39, Mod 31)
+		const opu = [0x4f, 0x50, 0x55];
+		for (const off of [0x55bbb, 0x55be9, 0x55c17, 0x55c42, 0x7b905, 0x98a91]) {
+			if (
+				(this.firmware[off] === 0x57 && this.firmware[off + 1] === 0x4d && this.firmware[off + 2] === 0x41) ||
+				(this.firmware[off] === 0x4f && this.firmware[off + 1] === 0x50 && this.firmware[off + 2] === 0x55)
+			) {
+				this.firmware.set(opu, off);
+				totalBytes += 3;
+			}
+		}
+
+		// V4.0.0 Opus Hook 2: Mod 0 Content Sniffer OggS -> OpusHead @ 0x4398e (VMA 0x0306a1c2, 20 bytes)
+		if (
+			(this.firmware[0x4398e] === 0x01 && this.firmware[0x4398f] === 0xbf) ||
+			(this.firmware[0x4398e] === 0x1d && this.firmware[0x4398f] === 0xd1)
+		) {
+			this.firmware.set(
+				[
+					0x1d, 0xd1, 0x4f, 0x20, 0x28, 0x70, 0x61, 0x7f, 0x47, 0x20,
+					0x70, 0x29, 0x0e, 0xd1, 0x50, 0x20, 0x68, 0x70, 0x55, 0x20
+				],
+				0x4398e
+			);
+			totalBytes += 20;
+		}
+
+		// V4.0.0 Opus Hook 3: Mod 0 Tag Dispatcher TBB entry 4 -> Ogg case @ 0x47b1e (VMA 0x0306e352)
+		if (this.firmware[0x47b1e] === 0x18 || this.firmware[0x47b1e] === 0x6c) {
+			this.firmware[0x47b1e] = 0x6c;
+			totalBytes += 1;
+		}
+
+		// V4.0.0 Opus Hook 4: Mod 0 OggTags OpusTags support @ 0x45b9c (VMA 0x0306c3d0, 102 bytes)
+		// Relocated calls: adr r1 (0xa1d0), bl memcmp (0x03055d86), bl ParseVorbis (0x0306c0b2), bl FileSeek (0x0305a286)
+		if (
+			(this.firmware[0x45b9c] === 0x03 && this.firmware[0x45b9d] === 0x28) ||
+			(this.firmware[0x45b9c] === 0x07 && this.firmware[0x45b9d] === 0x24)
+		) {
+			this.firmware.set(
+				[
+					0x07, 0x24, 0x4f, 0x28, 0x24, 0xd0, 0x03, 0x28, 0x19, 0xd1, 0x06, 0x22, 0xd0, 0xa1, 0x44, 0xa8,
+					0xe9, 0xf7, 0xd1, 0xfc, 0x98, 0xb9, 0x00, 0x21, 0x9d, 0xf8, 0x04, 0x21, 0x08, 0x46, 0x2b, 0x5c,
+					0xff, 0x2b, 0x01, 0xd0, 0x19, 0x44, 0x03, 0xe0, 0xff, 0x31, 0x01, 0x30, 0x90, 0x42, 0xf6, 0xdb,
+					0x0b, 0x1b, 0x32, 0x46, 0x41, 0x46, 0x38, 0x46, 0xff, 0xf7, 0x53, 0xfe, 0x26, 0xe0, 0x3a, 0x46,
+					0x01, 0x21, 0x06, 0x20, 0xc0, 0x43, 0xed, 0xf7, 0x36, 0xff, 0x9d, 0xf8, 0x04, 0x11, 0x0a, 0xe0,
+					0x9d, 0xf8, 0x13, 0x01, 0x54, 0x28, 0xf2, 0xd1, 0x01, 0x20, 0x01, 0x21, 0x3a, 0x46, 0xed, 0xf7,
+					0x2a, 0xff, 0x08, 0x24, 0xd7, 0xe7
+				],
+				0x45b9c
+			);
+			totalBytes += 102;
+		}
+
+		// V4.0.0 Opus Hook 5: Mod 18 Cover Dispatcher @ 0xa8e9b (VMA 0x03082be3) & OggCover @ 0xa93fa (VMA 0x03083142, 102 bytes)
+		// Relocated calls: bl memcmp (0x03055d86), bl ParseOggCover (0x03082606), bl FileSeek (0x0305a286)
+		if (this.firmware[0xa8e9b] === 0x4c || this.firmware[0xa8e9b] === 0xbc) {
+			this.firmware[0xa8e9b] = 0xbc;
+			totalBytes += 1;
+		}
+		if (
+			(this.firmware[0xa93fa] === 0x03 && this.firmware[0xa93fb] === 0x28) ||
+			(this.firmware[0xa93fa] === 0x4f && this.firmware[0xa93fb] === 0x28)
+		) {
+			this.firmware.set(
+				[
+					0x4f, 0x28, 0x23, 0xd0, 0x03, 0x28, 0x18, 0xd1, 0x06, 0x22, 0x49, 0xa1, 0x44, 0xa8, 0xd2, 0xf7,
+					0x19, 0xfe, 0x90, 0xb9, 0x07, 0x20, 0x41, 0x42, 0x9d, 0xf8, 0x08, 0x21, 0x00, 0x20, 0x2b, 0x5c,
+					0xc9, 0x18, 0x01, 0x30, 0xff, 0x2b, 0x01, 0xd1, 0x90, 0x42, 0xf8, 0xdb, 0x0a, 0x46, 0x23, 0x46,
+					0x31, 0x46, 0x38, 0x46, 0xff, 0xf7, 0x46, 0xfa, 0xfd, 0xe6, 0x3a, 0x46, 0x01, 0x21, 0x06, 0x20,
+					0xc0, 0x43, 0xd7, 0xf7, 0x7f, 0xf8, 0x9d, 0xf8, 0x08, 0x11, 0x0c, 0xe0, 0x9d, 0xf8, 0x13, 0x01,
+					0x54, 0x28, 0xf2, 0xd1, 0x01, 0x20, 0x01, 0x21, 0x3a, 0x46, 0xd7, 0xf7, 0x73, 0xf8, 0x08, 0x20,
+					0xd9, 0xe7, 0x00, 0xbf, 0x00, 0xbf
+				],
+				0xa93fa
+			);
+			totalBytes += 102;
+		}
+
+		// V4.0.0 Opus Hook 6: Mod 27 Format Badge "WMA" -> "OPUS" (2 sites: 0x889d0/0x88ab6 & 0x8972c/0x89812)
+		const opusBadge = [0x4f, 0x23, 0x2b, 0x80, 0xa5, 0xf8, 0x02, 0x90, 0x55, 0x23, 0xab, 0x80, 0x53, 0x23, 0xeb, 0x80];
+		for (const [beqOff, deadOff] of [
+			[0x889d0, 0x88ab6],
+			[0x8972c, 0x89812]
+		]) {
+			if (this.firmware[beqOff] === 0x74 || this.firmware[beqOff] === 0x71) {
+				this.firmware[beqOff] = 0x71;
+				this.firmware.set(opusBadge, deadOff);
+				this.firmware.set([0x23, 0xab], deadOff + 17);
+				totalBytes += 19;
+			}
+		}
+
 		return totalBytes;
 	}
 
 	/**
-	 * Apply verified V3.9.0 binary optimizations:
-	 * 1. Screen Timeout Table (0x556AA) & Screensaver Table (0x556BA): 15s (0x000F) -> 5s (0x0005), plus Night-Mode Brightness Level 1 (0x556A4: 15% -> 8%)
-	 * 2. Ensure Theme 4 (Retro Gold -> Block 3 +930) & Theme 3 (Sky Blue -> Block 4 +1240) dispatch at 0x03DFC2 & 0x03DFCC
-	 * 3. Fast Boot & Fast Power-Off Animation (0x02E1C2, 0x02E1F2, 0x02E1F8, 0x042D32, 0x042D5A)
-	 * 4. Fast Track Transition / Skip / Pause / Resume (0x0ACB08, 0x0ADECE, 0x0AE5BA, 0x0AE5F4, 0x0AE68C: 80-100ms -> 15ms)
-	 * 5. RockEQReduce9dB Volume Drop Fix (0x0AF1FA..0x0AF1FF: -8.5dB/-7.2dB -> -2.5dB headroom)
-	 * 6. Instant Single-Press Previous Track (Overlay 27 @ 0x089F84: bge -> nop) & 12s Fast-Forward/Rewind Scrubbing
-	 * 7. Restrict Languages to Only English (2) and Japanese (3) in SysConfig, Overlay 1, Overlay 0, and StrTbl
+	 * Apply verified binary optimizations (auto-dispatches V4.0.0 -> 4.0.1 vs V3.9.0 -> 3.9.1)
 	 */
 	applyBinaryPatches(): void {
+		if (this.isV400()) {
+			this.applyBinaryPatchesV400();
+			return;
+		}
 		// 1a. Night-Mode Brightness Level 1 at 0x556A4: 85 (15% active PWM) -> 92 (8% active PWM), keeping Levels 2-5 [70, 45, 35, 20] unchanged
 		if (
 			this.firmware.length > 0x556aa &&
@@ -1128,15 +1253,333 @@ export class StringExtractor {
 	}
 
 	/**
+	 * Apply verified V4.0.0 -> 4.0.1 binary patches (HIFIEC40.IMG base with native M3U + ALAC overhaul):
+	 * - 1a/1b: Night-Mode Brightness Level 1 (8%) & 5s Screen/Screensaver Timeout (0x55C8C, 0x55C92, 0x55CA2)
+	 * - 2:     Theme D/E dispatch check (0x3E4AE, 0x3E4B8)
+	 * - 3a/3b: Fast Boot (0x2E516, 0x2E546, 0x2E54C) & Fast Power-Off (0x4321E, 0x43246)
+	 * - 4:     Fast Track Transitions / AudioStart/Stop/Pause/Resume/Skip (80/100ms -> 15ms in Mod 33)
+	 * - 5a/5b: RockEQReduce9dB (-2.5dB headroom @ 0xB200A) + 24-bit/32-bit PCM EQ Unlock (Mod 0 @ 0x40392, Mod 33 @ 0xAF79C; DSD untouched)
+	 * - 6a/6b: Instant Single-Press Prev Track (Mod 27 @ 0x8BACE) & 12s Scrubbing (7 sites in Mod 27)
+	 * - 7a-7g: Global StatusBar 3-Digit Battery % HUD with 11-Point Piecewise-Linear LiPo OCV Curve (-90mV charging IR comp),
+	 *          SmoothStoreMV (0x3FD0A -> 0x03064B12), Linearized Batt_LevelTable (0x55CB4), Post-Charge 3910mV (0x3FC80)
+	 * - 7h/7i: BuildShuffleTable 8192 Bounds Clamp (Mod 33 @ 0xAEBFE) & ReadDirEntry Watchdog Kick (Mod 0 @ 0x32392)
+	 * - 7o:    About Screen Version "4.0.0" -> "4.0.1" (Mod 32 @ 0x99BA6, 0x99BBE)
+	 * - 7q:    Mod 9 USB DAC/DATA Prompt: 10s timeout (0x7F62A), DATA fallback (0x7F630), Back = True Charge-Only Cancel (0x7F696 -> 0x7F6F8), instant toggle (0x7F6EC)
+	 * - 7r:    Audit 1 Battery Breakthrough: FREQ_TABLE (0x05110C) fix leaked Bit 3 & Bit 4 + clean integer PLL divisors (240-480MHz instead of 1.34-1.44GHz PLL / 232MHz CoreA overclock) + Screen-ON __WFI (Mod 0 @ 0x418C6)
+	 * - 7s:    Audit 3 USB Wall-Charger PHY Leak Fix: USB_DetectPoll (Mod 0 @ 0x42028 & 0x4203C -> bl USB_DetectStop 0x030687EE)
+	 * - 8:     English + Japanese 2-Language Restriction
+	 */
+	applyBinaryPatchesV400(): void {
+		const view = new DataView(this.firmware.buffer, this.firmware.byteOffset, this.firmware.byteLength);
+
+		// 1a. Night-Mode Brightness Level 1 @ 0x55C8C: 85 (15%) -> 92 (8%)
+		if (
+			(this.firmware[0x55c8c] === 85 || this.firmware[0x55c8c] === 92) &&
+			this.firmware[0x55c8d] === 70 &&
+			this.firmware[0x55c8e] === 45
+		) {
+			this.firmware[0x55c8c] = 92;
+		}
+
+		// 1b. 5-second Screen Timeout @ 0x55C92 & Screensaver Timeout @ 0x55CA2
+		if (
+			(this.firmware[0x55c92] === 0x0f || this.firmware[0x55c92] === 0x05) &&
+			this.firmware[0x55c93] === 0x00 &&
+			this.firmware[0x55c94] === 0x1e &&
+			this.firmware[0x55c95] === 0x00
+		) {
+			this.firmware[0x55c92] = 0x05;
+			this.firmware[0x55ca2] = 0x05;
+		}
+
+		// 2. Ensure Theme 4 (Retro Gold -> +939) & Theme 3 (Sky Blue -> +1252) dispatch @ 0x3E4AE & 0x3E4B8
+		if (
+			(this.firmware[0x3e4ae] === 0x03 || this.firmware[0x3e4ae] === 0x04) &&
+			this.firmware[0x3e4af] === 0x2a &&
+			(this.firmware[0x3e4b8] === 0x03 || this.firmware[0x3e4b8] === 0x04) &&
+			this.firmware[0x3e4b9] === 0x2a
+		) {
+			this.firmware[0x3e4ae] = 0x04;
+			this.firmware[0x3e4b8] = 0x03;
+		}
+
+		// 3a. Fast Boot Animation (Mod 0 @ 0x2E516, 0x2E546, 0x2E54C)
+		if (
+			this.firmware[0x2e517] === 0x20 &&
+			this.firmware[0x2e547] === 0x20 &&
+			this.firmware[0x2e54d] === 0x1c
+		) {
+			this.firmware[0x2e516] = 0x14; // movs r0, #20
+			this.firmware[0x2e546] = 0x05; // movs r0, #5
+			this.firmware[0x2e54c] = 0xe4; // adds r4, r4, #3
+		}
+
+		// 3b. Fast Power-Off Animation (Mod 0 @ 0x4321E & 0x43246)
+		if (
+			this.firmware[0x4321f] === 0x20 &&
+			this.firmware[0x43246] === 0x4f &&
+			this.firmware[0x43249] === 0x70
+		) {
+			this.firmware[0x4321e] = 0x0f; // movs r0, #15
+			this.firmware.set([0x4f, 0xf0, 0xfa, 0x00], 0x43246); // mov.w r0, #250
+		}
+
+		// 4. Fast Track Transition / AudioStart (80ms->15ms) & AudioStop/Pause/Resume/Skip (100ms->15ms) in Mod 33
+		for (const off of [0xaf90c, 0xb0cd2, 0xb13c8, 0xb1402, 0xb149a]) {
+			if (
+				(this.firmware[off] === 0x50 || this.firmware[off] === 0x64 || this.firmware[off] === 0x0f) &&
+				this.firmware[off + 1] === 0x20
+			) {
+				this.firmware[off] = 0x0f; // movs r0, #15
+			}
+		}
+
+		// 5a. RockEQReduce9dB Attenuation Fix (Mod 33 @ 0xB200A)
+		if (
+			this.firmware[0xb200b] === 0x24 &&
+			this.firmware[0xb200c] === 0x4f &&
+			this.firmware[0xb200d] === 0xf0 &&
+			this.firmware[0xb200f] === 0x0c
+		) {
+			this.firmware[0xb200a] = 0x06; // movs r4, #6 (-2.50 dB)
+			this.firmware[0xb200e] = 0x0c; // mov.w r12, #12 (-2.50 dB)
+		}
+
+		// 5b. Unlock Stock 31-Band 24-bit Biquad EQ for 24-bit/32-bit PCM (Mod 0 @ 0x40392 & Mod 33 @ 0xAF79C)
+		//     Changes `cmplt r0, #24` (18 28) -> `cmplt r0, #33` (21 28) inside `itt lt` after `cmp r1, #8` so DSD (>=8) still safely skips EQ!
+		for (const off of [0x40392, 0xaf79c]) {
+			if ((this.firmware[off] === 0x18 || this.firmware[off] === 0x21) && this.firmware[off + 1] === 0x28) {
+				this.firmware[off] = 0x21;
+			}
+		}
+
+		// 6a. Instant Single-Press Previous Track (Mod 27 @ 0x8BACE, RAM 0x0307F7CA): bge.n -> nop
+		if (
+			this.firmware[0x8bacc] === 0x07 &&
+			this.firmware[0x8bacd] === 0x28 &&
+			((this.firmware[0x8bace] === 0x10 && this.firmware[0x8bacf] === 0xda) ||
+				(this.firmware[0x8bace] === 0x00 && this.firmware[0x8bacf] === 0xbf))
+		) {
+			this.firmware[0x8bace] = 0x00;
+			this.firmware[0x8bacf] = 0xbf;
+		}
+
+		// 6b. 12-Second Fast-Forward / Rewind Scrubbing Step (Mod 27, 7 sites)
+		for (const off of [0x87868, 0x8b3e8, 0x8b9d2, 0x8ba82, 0x8baf4, 0x8bb42, 0x8bcf2]) {
+			if (
+				this.firmware[off] === 0x4f &&
+				this.firmware[off + 1] === 0xf4 &&
+				(this.firmware[off + 2] === 0xfa || this.firmware[off + 2] === 0x3c) &&
+				(this.firmware[off + 3] === 0x51 || this.firmware[off + 3] === 0x50)
+			) {
+				this.firmware[off + 2] = 0x3c; // 12032 ms
+			}
+		}
+
+		// 7. Global Top Status Bar 3-Digit Battery % HUD + 11-Point Piecewise-Linear LiPo OCV Curve (Mod 0 V4.0.0)
+		// 7a. Output icon x=245 -> x=200 (0x3E08A)
+		if (this.firmware[0x3e08b] === 0x21 && (this.firmware[0x3e08a] === 0xf5 || this.firmware[0x3e08a] === 0xc8)) {
+			this.firmware[0x3e08a] = 0xc8;
+		}
+		// 7b. MicroSD icon x=269 -> x=218 (0x3E250 & 0x3E34C)
+		for (const off of [0x3e250, 0x3e34c]) {
+			if (this.firmware[off] === 0x40 && this.firmware[off + 1] === 0xf2) {
+				this.firmware[off + 2] = 0xda;
+				this.firmware[off + 3] = 0x01;
+			}
+		}
+		// 7c. Repeat Mode icon x=240 -> x=234 in Mod 27 (0x89E18 & 0x8A866)
+		for (const off of [0x89e18, 0x8a866]) {
+			if (this.firmware[off + 1] === 0x21 && (this.firmware[off] === 0xf0 || this.firmware[off] === 0xea)) {
+				this.firmware[off] = 0xea;
+			}
+		}
+		// 7d. StatusBar_Draw Region 1 @ 0x3E2AE (VMA 0x03064AE2, 112 bytes):
+		//     Volume -> Draw3Digits (#291 base, DrawIcon 0x0306545A), SmoothStoreMV (0x03064B12),
+		//     u8[11] LiPo OCV table (3450..4150 mV in 4mV steps @ 0x03064B26), and DrawBattPct tail (.chg/.chk/.draw_pct @ 0x03064B32)
+		const statusBarReg1V400 = new Uint8Array([
+			0xa0, 0x7c, 0x27, 0x26, 0x00, 0xf0, 0x01, 0xf8, 0x32, 0xe0, 0x10, 0xb5, 0x04, 0x46, 0x03, 0x25,
+			0x0a, 0x22, 0xb4, 0xfb, 0xf2, 0xf3, 0x02, 0xfb, 0x13, 0x40, 0x1c, 0x46, 0x00, 0xf2, 0x23, 0x10,
+			0x31, 0x46, 0x04, 0x22, 0x00, 0xf0, 0xa8, 0xfc, 0x08, 0x3e, 0x01, 0x3d, 0xf0, 0xd1, 0x10, 0xbd,
+			0x80, 0x0a, 0x61, 0x68, 0x21, 0xb1, 0xca, 0x00, 0x52, 0x1a, 0x80, 0x18, 0x04, 0x30, 0xc0, 0x08,
+			0x60, 0x60, 0x70, 0x47,
+			// gLiPoOcvU8[12] @ 0x03064B26: [3450, 3602, 3670, 3714, 3750, 3786, 3830, 3890, 3962, 4050, 4150] mV
+			0x00, 0x26, 0x37, 0x42, 0x4b, 0x54, 0x5f, 0x6e, 0x80, 0x96, 0xaf, 0x00,
+			// .chg (0x03064B32), .chk (0x03064B38), .draw_pct (0x03064B40 -> b.n 0x03064AEC)
+			0x9a, 0x42, 0x38, 0xbf, 0x1a, 0x46, 0x9a, 0x42, 0x04, 0xbf, 0x00, 0x2e, 0x30, 0xbd, 0x53, 0x1c,
+			0x8b, 0x70, 0x10, 0x46, 0x40, 0xf2, 0x13, 0x16, 0xbd, 0xe8, 0x30, 0x40, 0xcd, 0xe7, 0x00, 0xbf
+		]);
+		this.firmware.set(statusBarReg1V400, 0x3e2ae);
+
+		// 7e. StatusBar_Draw Region 2 @ 0x3E386 (VMA 0x03064BBA, 166 bytes):
+		//     Battery Icon (#323 charging / #95 discharging) + 11-Point Piecewise-Linear LiPo OCV DrawBattPct (-90mV charging IR)
+		const statusBarReg2V400 = new Uint8Array([
+			0xef, 0xf7, 0xaf, 0xf8, 0x05, 0x46, 0x2c, 0x49, 0x08, 0x88, 0x00, 0x2d, 0x14, 0xbf, 0x00, 0xf2,
+			0x43, 0x10, 0x5f, 0x30, 0x80, 0xb2, 0x4f, 0xf4, 0x90, 0x71, 0x04, 0x22, 0x00, 0xf0, 0x40, 0xfc,
+			0x01, 0x26, 0x01, 0xe0, 0x00, 0xbf, 0x00, 0x26, 0x00, 0xf0, 0x0b, 0xf8, 0x3e, 0x20, 0x04, 0xf0,
+			0x28, 0xfa, 0x01, 0x28, 0x18, 0xbf, 0x70, 0xbd, 0xa0, 0x7c, 0x27, 0x26, 0xff, 0xf7, 0x79, 0xff,
+			0x70, 0xbd, 0x30, 0xb5, 0xef, 0xf7, 0x8d, 0xf8, 0x1c, 0x49, 0x4a, 0x68, 0x00, 0x28, 0x14, 0xbf,
+			0x40, 0xf6, 0xd4, 0x53, 0x40, 0xf6, 0x7a, 0x53, 0xd2, 0x1a, 0x01, 0xdc, 0x00, 0x22, 0x14, 0xe0,
+			0x92, 0x08, 0xaf, 0xf2, 0xfa, 0x03, 0x00, 0x24, 0x5d, 0x78, 0xaa, 0x42, 0x05, 0xd9, 0x01, 0x33,
+			0x0a, 0x34, 0x64, 0x2c, 0xf8, 0xdb, 0x64, 0x22, 0x07, 0xe0, 0x1b, 0x78, 0xd2, 0x1a, 0xed, 0x1a,
+			0x0a, 0x23, 0x5a, 0x43, 0xb2, 0xfb, 0xf5, 0xf2, 0x22, 0x19, 0x8b, 0x78, 0x00, 0x2b, 0x3f, 0xf4,
+			0x7a, 0xaf, 0x01, 0x3b, 0x00, 0x28, 0x7f, 0xf4, 0x6f, 0xaf, 0xd0, 0x1a, 0x02, 0xdd, 0x0a, 0x28,
+			0xb8, 0xbf, 0x1a, 0x46, 0x6b, 0xe7
+		]);
+		this.firmware.set(statusBarReg2V400, 0x3e386);
+
+		// 7f. Call SmoothStoreMV (0x03064B12) from Battery_PollADC (0x3FD0A, VMA 0x0306653E)
+		this.firmware.set([0xfe, 0xf7, 0xe8, 0xfa], 0x3fd0a);
+
+		// 7g. Linearized LiPo 4-Bar Threshold Table (0x55CB4) & Post-Charge 4-Bar Threshold (0x3FC80 -> 3910mV)
+		const lipoThresholds = [3450, 3530, 3640, 3760, 3910];
+		for (let i = 0; i < 5; i++) {
+			view.setUint16(0x55cb4 + i * 2, lipoThresholds[i], true);
+		}
+		if (this.firmware[0x3fc80] === 0x40 && this.firmware[0x3fc81] === 0xf6) {
+			this.firmware[0x3fc82] = 0x46;
+			this.firmware[0x3fc83] = 0x70;
+		}
+
+		// 7h. BuildShuffleTable Bounds Clamp (Mod 33 @ 0xAEBFE, RAM 0x03087D26)
+		if (
+			(this.firmware[0xaebfe] === 0xa9 && this.firmware[0xaebff] === 0x42) ||
+			(this.firmware[0xaebfe] === 0xb5 && this.firmware[0xaebff] === 0xf5)
+		) {
+			this.firmware.set(
+				[
+					0xb5, 0xf5, 0x00, 0x5f, 0x88, 0xbf, 0x4f, 0xf4, 0x00, 0x55,
+					0xa9, 0x42, 0x24, 0xbf, 0xb4, 0xf8, 0x02, 0x90, 0x34, 0xf8, 0x15, 0x80
+				],
+				0xaebfe
+			);
+		}
+
+		// 7i. FAT32/exFAT Hardware Watchdog Kick in ReadDirEntryFromSector (Mod 0 @ 0x32392, RAM 0x03058BC6 -> bl 0x0306228C)
+		if (
+			(this.firmware[0x32392] === 0x0c && this.firmware[0x32393] === 0xd0) ||
+			(this.firmware[0x32392] === 0x0a && this.firmware[0x32393] === 0xd0)
+		) {
+			this.firmware.set(
+				[
+					0x0a, 0xd0, 0x20, 0x68, 0x40, 0x1c, 0x08, 0xbf, 0x20, 0x70,
+					0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf,
+					0x09, 0xf0, 0x55, 0xfb // bl 0x0306228c (Watchdog_Clear)
+				],
+				0x32392
+			);
+		}
+
+		// 7o. Firmware Version String Update ("4.0.0" -> "4.0.1" in Mod 32 About Screen @ 0x99BA6 & 0x99BBE)
+		if (this.firmware[0x99b9e] === 0x34 && this.firmware[0x99bb6] === 0x34) {
+			this.firmware[0x99ba6] = 0x31; // '1'
+			this.firmware[0x99bbe] = 0x31; // '1'
+		}
+
+		// 7q. Mod 9 USB DAC/DATA Detection Prompt Improvements (0x7F62A, 0x7F696, 0x7F6EC, 0x7F7CE):
+		//     - 10s timeout (1000 ticks) & DATA fallback (r7 = 0) on timeout
+		//     - Back key returns r7 = 2 (True Charge-Only Cancel -> calls USB_DetectStop + SendMsg(10))
+		//     - Instant toggle skipping the 5-frame animation loop (uses freed space at 0x7F6F8 for Charge-Only Cancel exit)
+		if (
+			this.firmware[0x7f62a] === 0xb0 &&
+			this.firmware[0x7f62b] === 0xf5 &&
+			(this.firmware[0x7f62c] === 0x96 || this.firmware[0x7f62c] === 0x7a) &&
+			this.firmware[0x7f62d] === 0x7f
+		) {
+			this.firmware.set([0xb0, 0xf5, 0x7a, 0x7f], 0x7f62a); // 0x0307e31e: cmp.w r0, #1000
+			this.firmware.set([0x00, 0x27], 0x7f630); // 0x0307e324: movs r7, #0 (DATA fallback on timeout)
+			this.firmware.set([0x02, 0x27], 0x7f696); // 0x0307e38a: Back key -> r7 = 2 (Charge-Only Cancel)
+			this.firmware.set(
+				[
+					0xb8, 0xf1, 0x02, 0x0f, // 0x0307e3e0: cmp.w r8, #2
+					0x0c, 0xbf,             // 0x0307e3e4: ite eq
+					0x00, 0x24,             // 0x0307e3e6: moveq r4, #0
+					0x04, 0x24,             // 0x0307e3e8: movne r4, #4
+					0x10, 0xe0,             // 0x0307e3ea: b.n 0x307e40e (skip 5-frame loop)
+					// Charge-Only Cancel handler @ 0x0307e3ec (foff 0x7f6f8, 16 bytes):
+					0xea, 0xf7, 0xff, 0xf9, // bl 0x030687ee (USB_DetectStop)
+					0x03, 0xb0,             // add sp, #12
+					0x0a, 0x20,             // movs r0, #10 (Msg 10 -> exit to MainMenu/Charge)
+					0xbd, 0xe8, 0xf0, 0x40, // pop.w {r4-r7, lr}
+					0xea, 0xf7, 0xf0, 0xbd  // b.w 0x03068fdc (SendMsg)
+				],
+				0x7f6ec
+			);
+			this.firmware.set([0x93, 0xe7], 0x7f7ce); // 0x0307e4c2: b.n 0x0307e3ec (r0 == 2 -> Charge-Only Cancel)
+		}
+
+		// 7r. Audit 1 Battery Breakthrough: FREQ_TABLE (0x05110C) Overclock Fix + Screen-ON __WFI (0x418C6)
+		//     Stock Bit 3 (permanently leaked at boot!) + Bit 4 (+48M) break integer PLL divisibility on every codec,
+		//     forcing hardware PLL to 1.34-1.44 GHz and overclocking Core A to 205-232 MHz with SRAM overdrive ON!
+		const M = 1_000_000;
+		const freqFixes: Array<[number, [number, number, number, number, number, number]]> = [
+			[1, [96 * M, 96 * M, 96 * M, 48 * M, 0, 0]],         // Idle/Min Clamp
+			[3, [0, 0, 0, 0, 0, 0]],                             // Neutralize permanently leaked Bit 3
+			[4, [0, 0, 0, 0, 0, 0]],                             // Neutralize additive Bit 4 (+48M PLL breaker)
+			[5, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // MP3 <=128k (PLL 1392M->240M, CoreA 232M->80M)
+			[6, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // MP3 >128k
+			[7, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // Opus low (PLL 1392M->300M, CoreA 232M->100M)
+			[8, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // Opus high
+			[9, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // WAV (PLL 1440M->240M, CoreB 480M->240M)
+			[10, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // AAC
+			[11, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[12, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[13, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[14, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // OGG Vorbis (16-bit Tremor)
+			[15, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[16, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[17, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
+			[18, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // APE (PLL 1440M->480M, CoreA 205M->160M)
+			[19, [400 * M, 100 * M, 100 * M, 50 * M, 400 * M, 400 * M]], // FLAC (PLL 1344M->400M, CoreA 224M->100M)
+			[20, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // ALAC
+			[21, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // DFF
+			[22, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // DSF
+			[23, [0, 0, 0, 0, 0, 0]]                             // EQ <=48k: avoid breaking PLL divisibility
+		];
+		if (view.getUint32(0x5110c + 28, true) === 1) {
+			for (const [row, vals] of freqFixes) {
+				const base = 0x5110c + row * 28;
+				if (view.getUint32(base, true) === row) {
+					for (let c = 0; c < 6; c++) view.setUint32(base + 4 + c * 4, vals[c], true);
+				}
+			}
+		}
+		// Screen-ON __WFI Enable (Mod 0 @ 0x418C6, VMA 0x030680FA): bne.n 0x306810e (08 d1) -> nop (00 bf)
+		if (
+			this.firmware[0x418c4] === 0x01 &&
+			this.firmware[0x418c5] === 0x28 &&
+			((this.firmware[0x418c6] === 0x08 && this.firmware[0x418c7] === 0xd1) ||
+				(this.firmware[0x418c6] === 0x00 && this.firmware[0x418c7] === 0xbf))
+		) {
+			this.firmware.set([0x00, 0xbf], 0x418c6);
+		}
+
+		// 7s. Audit 3 Dumb Wall-Charger USB OTG PHY Leak Fix (Mod 0 USB_DetectPoll @ 0x42028 & 0x4203C):
+		//     - Allow status==2 (USBSusp) to hit the 3s timeout instead of looping forever
+		//     - On 3s timeout, call USB_DetectStop (0x030687EE) to shut down USB PHY, clocks, and IRQ 21
+		if (
+			(this.firmware[0x42028] === 0x02 && this.firmware[0x42029] === 0x28) ||
+			(this.firmware[0x42028] === 0x00 && this.firmware[0x42029] === 0xbf)
+		) {
+			this.firmware.set([0x00, 0xbf, 0x00, 0xbf], 0x42028); // nop; nop (remove status==2 timeout bypass)
+			this.firmware.set([0xff, 0xf7, 0xbd, 0xff, 0x00, 0xbf, 0x00, 0xbf], 0x4203c); // bl 0x030687ee (USB_DetectStop); nop; nop
+		}
+
+		// 8. Restrict Languages to Only English (lang=2) and Japanese (lang=3)
+		this.restrictToEnglishAndJapanese();
+	}
+
+	/**
 	 * Remove all languages except English (index 2) and Japanese (index 3):
 	 * - SysConfig Default Table (0x000D68): DefaultLanguage = 2, lang_enabled[2..3] = 1, all other 19 = 0
-	 * - Overlay 1 (0x057102, RAM 0x0307A9D6): MOVS R2, #21 (15 22) -> MOV R2, R6 (32 46) so gLangTotalNum = 2
-	 * - Overlay 0 (0x02D872, RAM 0x030540A6): LDRB R1, [R1, #3] (C9 78) -> MOVS R1, #3 (03 21) for Japanese Yen sign
-	 * - Partition 4 (StrTbl @ 0x0076596A): Update [349] and [426] menu headers to 2 children ([352, 353] / [429, 430])
+	 * - Overlay 1 (V3.9.0 0x057102 / V4.0.0 0x0576EA): MOVS R2, #21 (15 22) -> MOV R2, R6 (32 46) so gLangTotalNum = 2
+	 * - Overlay 0 (V3.9.0 0x02D872 / V4.0.0 0x02D886): LDRB R1, [R1, #3] (C9 78) -> MOVS R1, #3 (03 21) for Japanese Yen sign
+	 * - Partition 4 (StrTbl): Update [349] and [426] menu headers to 2 children ([352, 353] / [429, 430])
 	 *   and overwrite the 19 disabled language tables with English (lang 2).
 	 */
 	restrictToEnglishAndJapanese(): void {
 		const view = new DataView(this.firmware.buffer, this.firmware.byteOffset, this.firmware.byteLength);
+		const is400 = this.isV400();
 
 		// 6a. SysConfig Default Table @ 0x000D68
 		if (this.firmware.length > 0x000ebc && view.getUint32(0x000db4, true) === 453 && view.getUint32(0x000db8, true) === 21) {
@@ -1147,24 +1590,26 @@ export class StringExtractor {
 			}
 		}
 
-		// 6b. Overlay 1 @ 0x057102 (RAM 0x0307A9D6): store dynamic enabled language count (R6 = 2) into gLangTotalNum (0x0301D741)
+		// 6b. Overlay 1: store dynamic enabled language count (R6 = 2) into gLangTotalNum
+		const mod1LangOff = is400 ? 0x0576ea : 0x057102;
 		if (
-			this.firmware.length > 0x057106 &&
-			((this.firmware[0x057102] === 0x15 && this.firmware[0x057103] === 0x22) ||
-				(this.firmware[0x057102] === 0x32 && this.firmware[0x057103] === 0x46))
+			this.firmware.length > mod1LangOff + 4 &&
+			((this.firmware[mod1LangOff] === 0x15 && this.firmware[mod1LangOff + 1] === 0x22) ||
+				(this.firmware[mod1LangOff] === 0x32 && this.firmware[mod1LangOff + 1] === 0x46))
 		) {
-			this.firmware[0x057102] = 0x32; // mov r2, r6
-			this.firmware[0x057103] = 0x46;
+			this.firmware[mod1LangOff] = 0x32; // mov r2, r6
+			this.firmware[mod1LangOff + 1] = 0x46;
 		}
 
-		// 6c. Overlay 0 @ 0x02D872 (RAM 0x030540A6): Japanese Yen sign check (gSysLanguage == 3 directly)
+		// 6c. Overlay 0: Japanese Yen sign check (gSysLanguage == 3 directly)
+		const mod0YenOff = is400 ? 0x02d886 : 0x02d872;
 		if (
-			this.firmware.length > 0x02d876 &&
-			((this.firmware[0x02d872] === 0xc9 && this.firmware[0x02d873] === 0x78) ||
-				(this.firmware[0x02d872] === 0x03 && this.firmware[0x02d873] === 0x21))
+			this.firmware.length > mod0YenOff + 4 &&
+			((this.firmware[mod0YenOff] === 0xc9 && this.firmware[mod0YenOff + 1] === 0x78) ||
+				(this.firmware[mod0YenOff] === 0x03 && this.firmware[mod0YenOff + 1] === 0x21))
 		) {
-			this.firmware[0x02d872] = 0x03; // movs r1, #3
-			this.firmware[0x02d873] = 0x21;
+			this.firmware[mod0YenOff] = 0x03; // movs r1, #3
+			this.firmware[mod0YenOff + 1] = 0x21;
 		}
 
 		// 6d. Update StrTbl menu headers [349..353] & [426..430] in English (2) and Japanese (3), then mirror English to disabled slots
