@@ -1573,6 +1573,70 @@ export class StringExtractor {
 			this.firmware.set([0xff, 0xf7, 0xbd, 0xff, 0x00, 0xbf, 0x00, 0xbf], 0x4203c); // bl 0x030687ee (USB_DetectStop); nop; nop
 		}
 
+		// 7t. Power Off Settings -> 3rd Entry: "Restart / Update" (Mod 32 @ 0x9D838 & 0x9E288 + StrTbl [318]/[326]/[378]):
+		//     Repurposes dormant E-Book leaf [378] as a 3rd child of Power Off Settings [318] (below Sleep Timer & Idle Power Off).
+		//     Cleanly stops active audio (0x03057E94), turns off backlight (0x03066216), saves gSysConfig (0x0306E848),
+		//     and triggers an instant RKNanoD hardware Watchdog reset (WDT_TORR=0, WDT_CRR=0x76, WDT_CR|=1, b .).
+		//     On reboot, Mod 1 automatically scans internal NAND root for ECHOMINI.IMG / HIFIEC00..97.IMG and triggers
+		//     firmware update if present, or cleanly restarts into the OS otherwise.
+		if (
+			this.firmware.length > 0x9e2d8 &&
+			(view.getUint32(0x9d838, true) === 0x06be || view.getUint32(0x9d838, true) === 0x0c90)
+		) {
+			// Redirect Mod 32 switch table entry for menu_id 378 (idx 144 @ 0x9D838) -> 0x0307F62C + 0x0C90 = 0x030802BC (foff 0x9E288)
+			view.setUint32(0x9d838, 0x0c90, true);
+			// Install 44-byte RestartDevice() inside 80-byte dead FM/E-Book setter cave @ 0x9E288..0x9E2D7 (VMA 0x030802BC)
+			this.firmware.set(
+				[
+					0x08, 0x48,             // 0x030802bc: ldr r0, [pc, #32] ([0x030802e0] = 0x0301cc30 &gAudioThread)
+					0xd7, 0xf7, 0xe9, 0xfd, // 0x030802be: bl 0x03057e94 (AudioThread_Stop)
+					0xe5, 0xf7, 0xa8, 0xff, // 0x030802c2: bl 0x03066216 (Backlight_Off)
+					0x00, 0x20,             // 0x030802c6: movs r0, #0
+					0xee, 0xf7, 0xbe, 0xfa, // 0x030802c8: bl 0x0306e848 (SaveSysConfig(0))
+					0x05, 0x48,             // 0x030802cc: ldr r0, [pc, #20] ([0x030802e4] = 0x40120000 WDT_BASE)
+					0x00, 0x21,             // 0x030802ce: movs r1, #0
+					0x41, 0x60,             // 0x030802d0: str r1, [r0, #4]  (WDT_TORR = 0, shortest timeout)
+					0x76, 0x21,             // 0x030802d2: movs r1, #0x76
+					0xc1, 0x60,             // 0x030802d4: str r1, [r0, #12] (WDT_CRR = 0x76, reload counter immediately)
+					0x01, 0x68,             // 0x030802d6: ldr r1, [r0, #0]  (WDT_CR)
+					0x01, 0x22,             // 0x030802d8: movs r2, #1
+					0x11, 0x43,             // 0x030802da: orrs r1, r2       (ensure WDT_EN = 1)
+					0x01, 0x60,             // 0x030802dc: str r1, [r0, #0]
+					0xfe, 0xe7,             // 0x030802de: b.n 0x030802de    (spin ~2ms for hardware SoC reset)
+					0x30, 0xcc, 0x01, 0x03, // 0x030802e0: .word 0x0301cc30  (&gAudioThread)
+					0x00, 0x00, 0x12, 0x40  // 0x030802e4: .word 0x40120000  (WDT_BASE)
+				],
+				0x9e288
+			);
+			// Wire StrTbl [318] Power Off Settings -> 3rd child [378] in English (2) and Japanese (3)
+			if (this.getLanguageCount() === 21) {
+				const labels: Record<number, string> = { 2: 'Restart / Update', 3: '再起動 / 更新' };
+				for (const lang of [2, 3]) {
+					const base = this.getLanguageTableOffset(lang);
+					const p318 = base + 318 * STRING_RECORD_STRIDE;
+					view.setUint16(p318 + 7 * 2, 3, true);   // num_children = 3
+					view.setUint16(p318 + 10 * 2, 378, true); // child_ids[2] = 378
+					const c326 = base + 326 * STRING_RECORD_STRIDE;
+					view.setUint16(c326 + 5 * 2, 378, true); // next_sibling_id = 378
+					const c378 = base + 378 * STRING_RECORD_STRIDE;
+					view.setUint16(c378 + 0 * 2, 378, true);    // id = 378
+					view.setUint16(c378 + 1 * 2, 318, true);    // parent_id = 318
+					view.setUint16(c378 + 2 * 2, 2, true);      // child_index = 2
+					view.setUint16(c378 + 3 * 2, 0xffff, true); // first_child_id = none
+					view.setUint16(c378 + 4 * 2, 326, true);    // prev_sibling_id = 326
+					view.setUint16(c378 + 5 * 2, 0xffff, true); // next_sibling_id = none
+					view.setUint16(c378 + 7 * 2, 0, true);      // num_children = 0 (leaf)
+					for (let k = 8; k < 29; k++) view.setUint16(c378 + k * 2, 0xffff, true);
+					// Clear and write UTF-16LE label (+58..+257)
+					this.firmware.fill(0, c378 + 58, c378 + STRING_RECORD_STRIDE);
+					const txt = labels[lang];
+					for (let j = 0; j < txt.length; j++) {
+						view.setUint16(c378 + 58 + j * 2, txt.charCodeAt(j), true);
+					}
+				}
+			}
+		}
+
 		// 8. Restrict Languages to Only English (lang=2) and Japanese (lang=3)
 		this.restrictToEnglishAndJapanese();
 	}
