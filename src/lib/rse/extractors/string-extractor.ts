@@ -1476,10 +1476,11 @@ export class StringExtractor {
 			this.firmware[0x99bbe] = 0x31; // '1'
 		}
 
-		// 7q. Mod 9 USB DAC/DATA Detection Prompt Improvements (0x7F62A, 0x7F696, 0x7F6EC, 0x7F7CE):
+		// 7q. Mod 9 USB DAC/DATA Detection Prompt Improvements (0x7F62A, 0x7F668, 0x7F670, 0x7F6EC, 0x7F7CE):
 		//     - 10s timeout (1000 ticks) & DATA fallback (r7 = 0) on timeout
-		//     - Back key returns r7 = 2 (True Charge-Only Cancel -> calls USB_DetectStop + SendMsg(10))
-		//     - Instant toggle skipping the 5-frame animation loop (uses freed space at 0x7F6F8 for Charge-Only Cancel exit)
+		//     - Play on DATA keeps stock 0x7F696 (movs r7, #0 -> immediate DATA); Play on DAC returns r7 = 1
+		//     - Back key (0x7F668 / 0x7F670) branches to 0x7F708 (movs r7, #2 -> True Charge-Only Cancel: USB_DetectStop + SendMsg(10))
+		//     - Instant toggle skipping the 5-frame animation loop (uses freed space at 0x7F6F8..0x7F70B for Cancel exit + Back stub)
 		if (
 			this.firmware[0x7f62a] === 0xb0 &&
 			this.firmware[0x7f62b] === 0xf5 &&
@@ -1488,7 +1489,9 @@ export class StringExtractor {
 		) {
 			this.firmware.set([0xb0, 0xf5, 0x7a, 0x7f], 0x7f62a); // 0x0307e31e: cmp.w r0, #1000
 			this.firmware.set([0x00, 0x27], 0x7f630); // 0x0307e324: movs r7, #0 (DATA fallback on timeout)
-			this.firmware.set([0x02, 0x27], 0x7f696); // 0x0307e38a: Back key -> r7 = 2 (Charge-Only Cancel)
+			this.firmware.set([0x4e, 0xd0], 0x7f668); // 0x0307e35c: Back -> beq.n 0x0307e3fc (Charge-Only Cancel)
+			this.firmware.set([0x4a, 0xd0], 0x7f670); // 0x0307e364: Back -> beq.n 0x0307e3fc (Charge-Only Cancel)
+			this.firmware.set([0x00, 0x27], 0x7f696); // 0x0307e38a: Play on DATA -> movs r7, #0 (immediate DATA!)
 			this.firmware.set(
 				[
 					0xb8, 0xf1, 0x02, 0x0f, // 0x0307e3e0: cmp.w r8, #2
@@ -1501,7 +1504,10 @@ export class StringExtractor {
 					0x03, 0xb0,             // add sp, #12
 					0x0a, 0x20,             // movs r0, #10 (Msg 10 -> exit to MainMenu/Charge)
 					0xbd, 0xe8, 0xf0, 0x40, // pop.w {r4-r7, lr}
-					0xea, 0xf7, 0xf0, 0xbd  // b.w 0x03068fdc (SendMsg)
+					0xea, 0xf7, 0xf0, 0xbd, // b.w 0x03068fdc (SendMsg)
+					// Back key Charge-Only return stub @ 0x0307e3fc (foff 0x7f708, 4 bytes):
+					0x02, 0x27,             // movs r7, #2 (Charge-Only Cancel)
+					0x2f, 0xe0              // b.n 0x0307e460 (exit prompt loop)
 				],
 				0x7f6ec
 			);
