@@ -1573,67 +1573,6 @@ export class StringExtractor {
 			this.firmware.set([0xff, 0xf7, 0xbd, 0xff, 0x00, 0xbf, 0x00, 0xbf], 0x4203c); // bl 0x030687ee (USB_DetectStop); nop; nop
 		}
 
-		// 7t. Power Off Settings -> 3rd Entry: "Restart / Update" (Mod 32 @ 0x9D838 & 0x9E288 + Mod 21 @ 0x8131A + StrTbl [318]/[326]/[378]):
-		//     Repurposes dormant E-Book leaf [378] as a 3rd child of Power Off Settings [318] (below Sleep Timer & Idle Power Off).
-		//     Mod 32 stub switches to Win 0 (MainMenu / Mod 21) with magic arg[0]=0x55, saving gSysConfig(1) on exit.
-		//     Mod 21 MainMenuInit (0x0307B49E) detects arg[0]==0x55 and branches directly into Rockchip's native 304-byte
-		//     SysReboot (0x0307B65E): stops audio/codec/LCD/DMA, unmounts FS, writes "NanoCRebootFlag\0" to 0x0309FFF0
-		//     (so Mod 1 stays powered ON on battery instead of shutting down), resets PLL/NVIC/CRU/GRF cleanly, remaps
-		//     BootROM (0x0305302E(0)), and fires Cortex-M3 SCB->AIRCR = 0x05FA0007 (SYSRESETREQ).
-		//     On reboot, Mod 1 scans internal NAND root for ECHOMINI.IMG / HIFIEC00..97.IMG and launches FW updater if
-		//     present, or cleanly restarts into the OS otherwise.
-		if (
-			this.firmware.length > 0x9e2d8 &&
-			(view.getUint32(0x9d838, true) === 0x06be || view.getUint32(0x9d838, true) === 0x0c90) &&
-			((this.firmware[0x8131a] === 0x05 && this.firmware[0x8131b] === 0x28) ||
-				(this.firmware[0x8131a] === 0x55 && this.firmware[0x8131b] === 0x28))
-		) {
-			// Redirect Mod 32 switch table entry for menu_id 378 (idx 144 @ 0x9D838) -> 0x0307F62C + 0x0C90 = 0x030802BC (foff 0x9E288)
-			view.setUint32(0x9d838, 0x0c90, true);
-			// Install 24-byte Win_Switch(0, &0x55) stub inside dead FM/E-Book setter cave @ 0x9E288 (VMA 0x030802BC)
-			const restartStub = new Uint8Array([
-				0xb8, 0x20,             // 0x030802bc: movs r0, #184 (0xb8)
-				0xe8, 0xf7, 0x8d, 0xfe, // 0x030802be: bl 0x03068fdc (SendMsg(184) -> close Settings menu)
-				0x55, 0x20,             // 0x030802c2: movs r0, #0x55 (magic Restart / Update arg)
-				0x08, 0x90,             // 0x030802c4: str r0, [sp, #32]
-				0x08, 0xa9,             // 0x030802c6: add r1, sp, #32
-				0x00, 0x20,             // 0x030802c8: movs r0, #0 (Win 0 = MainMenu = Mod 21)
-				0xe8, 0xf7, 0x9c, 0xff, // 0x030802ca: bl 0x03069206 (Win_Switch(0, sp+32))
-				0x01, 0x25,             // 0x030802ce: movs r5, #1 (exit Mod 32 immediately)
-				0xff, 0xf7, 0x0b, 0xbd  // 0x030802d0: b.w 0x0307fcea (SaveSysConfig(1) & return 1)
-			]);
-			this.firmware.set(restartStub, 0x9e288);
-			// Hook Mod 21 MainMenuInit @ 0x0307B49E (foff 0x8131A): if arg[0]==0x55 -> beq.w 0x0307B65E (native SysReboot)
-			this.firmware.set([0x55, 0x28, 0x00, 0xf0, 0xdd, 0x80, 0x00, 0xbf], 0x8131a);
-			// Wire StrTbl [318] Power Off Settings -> 3rd child [378] in English (2) and Japanese (3)
-			if (this.getLanguageCount() === 21) {
-				const labels: Record<number, string> = { 2: 'Restart / Update', 3: '再起動 / 更新' };
-				for (const lang of [2, 3]) {
-					const base = this.getLanguageTableOffset(lang);
-					const p318 = base + 318 * STRING_RECORD_STRIDE;
-					view.setUint16(p318 + 7 * 2, 3, true);   // num_children = 3
-					view.setUint16(p318 + 10 * 2, 378, true); // child_ids[2] = 378
-					const c326 = base + 326 * STRING_RECORD_STRIDE;
-					view.setUint16(c326 + 5 * 2, 378, true); // next_sibling_id = 378
-					const c378 = base + 378 * STRING_RECORD_STRIDE;
-					view.setUint16(c378 + 0 * 2, 378, true);    // id = 378
-					view.setUint16(c378 + 1 * 2, 318, true);    // parent_id = 318
-					view.setUint16(c378 + 2 * 2, 2, true);      // child_index = 2
-					view.setUint16(c378 + 3 * 2, 0xffff, true); // first_child_id = none
-					view.setUint16(c378 + 4 * 2, 326, true);    // prev_sibling_id = 326
-					view.setUint16(c378 + 5 * 2, 0xffff, true); // next_sibling_id = none
-					view.setUint16(c378 + 7 * 2, 0, true);      // num_children = 0 (leaf)
-					for (let k = 8; k < 29; k++) view.setUint16(c378 + k * 2, 0xffff, true);
-					// Clear and write UTF-16LE label (+58..+257)
-					this.firmware.fill(0, c378 + 58, c378 + STRING_RECORD_STRIDE);
-					const txt = labels[lang];
-					for (let j = 0; j < txt.length; j++) {
-						view.setUint16(c378 + 58 + j * 2, txt.charCodeAt(j), true);
-					}
-				}
-			}
-		}
-
 		// 7u. USB DAC Quiet Volume & Broken UAC 1.0 Feature Unit Fix (Mod 11 + Mod 0 + Mod 32):
 		//     Stock Mod 11 reported UAC 1.0 GET_MIN=0x8000 (-128 dB), GET_MAX=0x80FF (-127 dB), GET_CUR=0x80FF (-127 dB),
 		//     breaking host OS mixers (ALSA/PipeWire/Android/Windows) and only accepting 0x8000..0x80FF in SET_CUR.

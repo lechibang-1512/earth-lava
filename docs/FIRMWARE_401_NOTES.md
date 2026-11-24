@@ -78,18 +78,7 @@ Key ARM Cortex-M3 (Thumb-2 LE) modules used throughout `4.0.1` (`91` overlays to
   * `Mod 0 CS43131_SetVolume_UsbDac` (`0x3B80E..0x3B815`): `120 - vol` (`0.0 dB` full scale at `120/120`).
   * `Mod 32 FactoryReset` (`0x9C5B4`): default `gSysConfig[20] = 100/120` (`-10 dB`).
 
-### 2.8 Battery-Safe `"Restart / Update"` Menu Entry (`7t`, `b0397eb`, `fd3e251`)
-* **Critical Hardware Lesson:** Firing a raw hardware watchdog reset (`b0397eb`) caused the Echo Mini to **shut down completely on battery**. Disassembling `Mod 1 @ 0x0307B570` revealed that on cold/WDT boot, `Mod 1` powers off unless at least one of these is true:
-  1. USB VBUS is present,
-  2. The physical Power button is held, OR
-  3. The magic string `"NanoCRebootFlag\0"` is present in SRAM at **`0x0309FFF0`**.
-* **Proper Native Fix (`fd3e251`):**
-  * Repurposed dormant E-Book leaf `[378]` as a 3rd child of `[318]` *Power Off Settings* (`"Restart / Update"` / `"再起動 / 更新"`).
-  * Installed a 24-byte stub in `Mod 32 @ 0x030802BC` (`foff 0x9E288`) that sends `Msg 184`, calls `Win_Switch(0, &0x55)` (`Win 0` = `Mod 21 MainMenu`), and exits via `SaveSysConfig(1)` (`0x0307FCEA`).
-  * Hooked `Mod 21 MainMenuInit @ 0x0307B49E` (`foff 0x8131A`, 8 bytes): `cmp r0, #0x55; beq.w 0x0307B65E; nop`.
-  * `0x0307B65E` is Rockchip's native 304-byte **`SysReboot`**: stops audio/codec/LCD/DMA, unmounts FS, writes `"NanoCRebootFlag\0"` to `0x0309FFF0`, resets PLL/NVIC/CRU/GRF, remaps BootROM (`0x0305302E(0)`), and fires `SCB->AIRCR = 0x05FA0007` (`SYSRESETREQ`). On reboot, `Mod 1` stays ON on battery and automatically scans internal NAND root for `ECHOMINI.IMG` / `HIFIEC00..97.IMG`.
-
-### 2.9 Bluetooth & Top-Bar Overlapping Text + BT Sudden-Shutdown Fixes (`7v`)
+### 2.8 Bluetooth & Top-Bar Overlapping Text + BT Sudden-Shutdown Fixes (`7v`)
 * **Overlapping Text Fixes (All In-Place):**
   1. **Top-Bar Header Clamping (`15` sites across `Mod 84`, `Mod 27`, `Mod 32`):**
      * Top status bar geometry (`320×170`, `y = 0..19`): Volume (`x = 23..47`), Headphone icon (`x = 49..63`), **Clear Center Gap (`x = 65..198`)**, BT icon (`x = 200..210`), MicroSD icon (`x = 218..226`), Repeat icon (`x = 234..249`, Now Playing), Battery % (`x = 259..283`), Battery icon (`x = 288..307`).
