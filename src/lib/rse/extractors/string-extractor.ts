@@ -1522,11 +1522,11 @@ export class StringExtractor {
 			[1, [96 * M, 96 * M, 96 * M, 48 * M, 0, 0]],         // Idle/Min Clamp
 			[3, [0, 0, 0, 0, 0, 0]],                             // Neutralize permanently leaked Bit 3
 			[4, [0, 0, 0, 0, 0, 0]],                             // Neutralize additive Bit 4 (+48M PLL breaker)
-			[5, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // MP3 <=128k (PLL 1392M->240M, CoreA 232M->80M)
-			[6, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // MP3 >128k
+			[5, [192 * M, 96 * M, 96 * M, 48 * M, 192 * M, 192 * M]],  // MP3 <=128k (PLL 1392M->192M, CoreA 232M->96M, clean 192%96==0)
+			[6, [192 * M, 96 * M, 96 * M, 48 * M, 192 * M, 192 * M]],  // MP3 >128k
 			[7, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // Opus low (PLL 1392M->300M, CoreA 232M->100M)
 			[8, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // Opus high
-			[9, [240 * M, 80 * M, 80 * M, 40 * M, 240 * M, 240 * M]],  // WAV (PLL 1440M->240M, CoreB 480M->240M)
+			[9, [192 * M, 96 * M, 96 * M, 48 * M, 192 * M, 192 * M]],  // WAV (PLL 1440M->192M, CoreB 480M->192M, clean 192%96==0)
 			[10, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]], // AAC
 			[11, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
 			[12, [300 * M, 100 * M, 100 * M, 50 * M, 300 * M, 300 * M]],
@@ -1540,7 +1540,9 @@ export class StringExtractor {
 			[20, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // ALAC
 			[21, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // DFF
 			[22, [480 * M, 160 * M, 160 * M, 80 * M, 480 * M, 480 * M]], // DSF
-			[23, [0, 0, 0, 0, 0, 0]]                             // EQ <=48k: avoid breaking PLL divisibility
+			[23, [0, 0, 0, 0, 0, 0]],                            // EQ <=48k: avoid breaking PLL divisibility
+			[24, [0, 0, 0, 0, 0, 0]],                            // EQ <=88.2k: avoid breaking PLL divisibility
+			[25, [0, 0, 0, 0, 0, 0]]                             // EQ >88.2k: avoid breaking PLL divisibility
 		];
 		if (view.getUint32(0x5110c + 28, true) === 1) {
 			for (const [row, vals] of freqFixes) {
