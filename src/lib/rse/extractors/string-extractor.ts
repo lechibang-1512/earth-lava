@@ -1573,41 +1573,38 @@ export class StringExtractor {
 			this.firmware.set([0xff, 0xf7, 0xbd, 0xff, 0x00, 0xbf, 0x00, 0xbf], 0x4203c); // bl 0x030687ee (USB_DetectStop); nop; nop
 		}
 
-		// 7t. Power Off Settings -> 3rd Entry: "Restart / Update" (Mod 32 @ 0x9D838 & 0x9E288 + StrTbl [318]/[326]/[378]):
+		// 7t. Power Off Settings -> 3rd Entry: "Restart / Update" (Mod 32 @ 0x9D838 & 0x9E288 + Mod 21 @ 0x8131A + StrTbl [318]/[326]/[378]):
 		//     Repurposes dormant E-Book leaf [378] as a 3rd child of Power Off Settings [318] (below Sleep Timer & Idle Power Off).
-		//     Cleanly stops active audio (0x03057E94), turns off backlight (0x03066216), saves gSysConfig (0x0306E848),
-		//     and triggers an instant RKNanoD hardware Watchdog reset (WDT_TORR=0, WDT_CRR=0x76, WDT_CR|=1, b .).
-		//     On reboot, Mod 1 automatically scans internal NAND root for ECHOMINI.IMG / HIFIEC00..97.IMG and triggers
-		//     firmware update if present, or cleanly restarts into the OS otherwise.
+		//     Mod 32 stub switches to Win 0 (MainMenu / Mod 21) with magic arg[0]=0x55, saving gSysConfig(1) on exit.
+		//     Mod 21 MainMenuInit (0x0307B49E) detects arg[0]==0x55 and branches directly into Rockchip's native 304-byte
+		//     SysReboot (0x0307B65E): stops audio/codec/LCD/DMA, unmounts FS, writes "NanoCRebootFlag\0" to 0x0309FFF0
+		//     (so Mod 1 stays powered ON on battery instead of shutting down), resets PLL/NVIC/CRU/GRF cleanly, remaps
+		//     BootROM (0x0305302E(0)), and fires Cortex-M3 SCB->AIRCR = 0x05FA0007 (SYSRESETREQ).
+		//     On reboot, Mod 1 scans internal NAND root for ECHOMINI.IMG / HIFIEC00..97.IMG and launches FW updater if
+		//     present, or cleanly restarts into the OS otherwise.
 		if (
 			this.firmware.length > 0x9e2d8 &&
-			(view.getUint32(0x9d838, true) === 0x06be || view.getUint32(0x9d838, true) === 0x0c90)
+			(view.getUint32(0x9d838, true) === 0x06be || view.getUint32(0x9d838, true) === 0x0c90) &&
+			((this.firmware[0x8131a] === 0x05 && this.firmware[0x8131b] === 0x28) ||
+				(this.firmware[0x8131a] === 0x55 && this.firmware[0x8131b] === 0x28))
 		) {
 			// Redirect Mod 32 switch table entry for menu_id 378 (idx 144 @ 0x9D838) -> 0x0307F62C + 0x0C90 = 0x030802BC (foff 0x9E288)
 			view.setUint32(0x9d838, 0x0c90, true);
-			// Install 44-byte RestartDevice() inside 80-byte dead FM/E-Book setter cave @ 0x9E288..0x9E2D7 (VMA 0x030802BC)
-			this.firmware.set(
-				[
-					0x08, 0x48,             // 0x030802bc: ldr r0, [pc, #32] ([0x030802e0] = 0x0301cc30 &gAudioThread)
-					0xd7, 0xf7, 0xe9, 0xfd, // 0x030802be: bl 0x03057e94 (AudioThread_Stop)
-					0xe5, 0xf7, 0xa8, 0xff, // 0x030802c2: bl 0x03066216 (Backlight_Off)
-					0x00, 0x20,             // 0x030802c6: movs r0, #0
-					0xee, 0xf7, 0xbe, 0xfa, // 0x030802c8: bl 0x0306e848 (SaveSysConfig(0))
-					0x05, 0x48,             // 0x030802cc: ldr r0, [pc, #20] ([0x030802e4] = 0x40120000 WDT_BASE)
-					0x00, 0x21,             // 0x030802ce: movs r1, #0
-					0x41, 0x60,             // 0x030802d0: str r1, [r0, #4]  (WDT_TORR = 0, shortest timeout)
-					0x76, 0x21,             // 0x030802d2: movs r1, #0x76
-					0xc1, 0x60,             // 0x030802d4: str r1, [r0, #12] (WDT_CRR = 0x76, reload counter immediately)
-					0x01, 0x68,             // 0x030802d6: ldr r1, [r0, #0]  (WDT_CR)
-					0x01, 0x22,             // 0x030802d8: movs r2, #1
-					0x11, 0x43,             // 0x030802da: orrs r1, r2       (ensure WDT_EN = 1)
-					0x01, 0x60,             // 0x030802dc: str r1, [r0, #0]
-					0xfe, 0xe7,             // 0x030802de: b.n 0x030802de    (spin ~2ms for hardware SoC reset)
-					0x30, 0xcc, 0x01, 0x03, // 0x030802e0: .word 0x0301cc30  (&gAudioThread)
-					0x00, 0x00, 0x12, 0x40  // 0x030802e4: .word 0x40120000  (WDT_BASE)
-				],
-				0x9e288
-			);
+			// Install 24-byte Win_Switch(0, &0x55) stub inside dead FM/E-Book setter cave @ 0x9E288 (VMA 0x030802BC)
+			const restartStub = new Uint8Array([
+				0xb8, 0x20,             // 0x030802bc: movs r0, #184 (0xb8)
+				0xe8, 0xf7, 0x8d, 0xfe, // 0x030802be: bl 0x03068fdc (SendMsg(184) -> close Settings menu)
+				0x55, 0x20,             // 0x030802c2: movs r0, #0x55 (magic Restart / Update arg)
+				0x08, 0x90,             // 0x030802c4: str r0, [sp, #32]
+				0x08, 0xa9,             // 0x030802c6: add r1, sp, #32
+				0x00, 0x20,             // 0x030802c8: movs r0, #0 (Win 0 = MainMenu = Mod 21)
+				0xe8, 0xf7, 0x9c, 0xff, // 0x030802ca: bl 0x03069206 (Win_Switch(0, sp+32))
+				0x01, 0x25,             // 0x030802ce: movs r5, #1 (exit Mod 32 immediately)
+				0xff, 0xf7, 0x0b, 0xbd  // 0x030802d0: b.w 0x0307fcea (SaveSysConfig(1) & return 1)
+			]);
+			this.firmware.set(restartStub, 0x9e288);
+			// Hook Mod 21 MainMenuInit @ 0x0307B49E (foff 0x8131A): if arg[0]==0x55 -> beq.w 0x0307B65E (native SysReboot)
+			this.firmware.set([0x55, 0x28, 0x00, 0xf0, 0xdd, 0x80, 0x00, 0xbf], 0x8131a);
 			// Wire StrTbl [318] Power Off Settings -> 3rd child [378] in English (2) and Japanese (3)
 			if (this.getLanguageCount() === 21) {
 				const labels: Record<number, string> = { 2: 'Restart / Update', 3: '再起動 / 更新' };
