@@ -1620,6 +1620,66 @@ export class StringExtractor {
 			this.firmware[mod0YenOff + 1] = 0x21;
 		}
 
+		// 6e. Overlay 32 FactoryReset / First-Time Setup Language Fix (V4.0.0 0x9C444 / V3.9.0 0x99648):
+		//     Stock FactoryReset writes DefaultLanguage (2) directly into gCurLangIdx (0x0301C6B8 / 0x0301D740)
+		//     without updating gSysLanguage (+3). In 2-language mode (gLangMap = [2, 3], gLangTotalNum = 2),
+		//     gCurLangIdx = 2 is out-of-bounds, causing First-Time Setup to land on ghost row #2 and call
+		//     SetLanguage(2) -> gLangMap[2] = 0 (Simplified Chinese)!
+		//     Fix: store gCurLangIdx = 0 (English), gSysLanguage = 2, gSysConfig.Language = 2 in-place (leaving bl Backlight_SetLevel unmoved).
+		const mod32ResetOff = is400 ? 0x09c444 : 0x099648;
+		if (
+			this.firmware.length > mod32ResetOff + 32 &&
+			((this.firmware[mod32ResetOff] === 0x03 && this.firmware[mod32ResetOff + 1] === 0x98 && this.firmware[mod32ResetOff + 2] === 0x08 && this.firmware[mod32ResetOff + 3] === 0x70) ||
+				(this.firmware[mod32ResetOff] === 0x00 && this.firmware[mod32ResetOff + 1] === 0x26 && this.firmware[mod32ResetOff + 2] === 0x0e && this.firmware[mod32ResetOff + 3] === 0x70))
+		) {
+			this.firmware.set(
+				[
+					0x00, 0x26, // movs r6, #0 (hoisted from +0x1c; callee-saved across bl Backlight_SetLevel)
+					0x0e, 0x70, // strb r6, [r1, #0]  (gCurLangIdx = 0 -> English)
+					0x03, 0x98, // ldr r0, [sp, #12]  (DefaultLanguage = 2)
+					0xc8, 0x70, // strb r0, [r1, #3]  (gSysLanguage = 2 -> English)
+					0x28, 0x74, // strb r0, [r5, #16] (gSysConfig.Language = 2)
+					0x04, 0x98, // ldr r0, [sp, #16]
+					0xa8, 0x74, // strb r0, [r5, #18]
+					0x05, 0x98, // ldr r0, [sp, #20]
+					0xa8, 0x75, // strb r0, [r5, #22]
+					0x06, 0x98, // ldr r0, [sp, #24]  (Backlight level 3, already u8)
+					0xe8, 0x75  // strb r0, [r5, #23]
+				],
+				mod32ResetOff
+			);
+			this.firmware.set([0x6c, 0x46], mod32ResetOff + 0x1c); // mov r4, sp (moved from +0x10; unused until +0x3a)
+		}
+
+		// 6f. Overlay 32 SetLanguage(r0) Bounds Guard (V4.0.0 0x9C208 / V3.9.0 0x9940C, 22 bytes):
+		//     Clamp r0 > 1 -> 0 (English) and map directly r1 = r0 + 2 (0 -> 2 English, 1 -> 3 Japanese),
+		//     making it impossible for any out-of-range index to ever set gSysConfig.Language = 0 (Chinese).
+		const mod32SetLangOff = is400 ? 0x09c208 : 0x09940c;
+		const cfgPoolImm = is400 ? 0xfc : 0xfd;
+		const idxPoolImm = is400 ? 0xfd : 0xfe;
+		if (
+			this.firmware.length > mod32SetLangOff + 22 &&
+			((this.firmware[mod32SetLangOff + 4] === 0x00 && this.firmware[mod32SetLangOff + 5] === 0x22 && this.firmware[mod32SetLangOff + 6] === 0x09 && this.firmware[mod32SetLangOff + 7] === 0x5c) ||
+				(this.firmware[mod32SetLangOff] === 0x01 && this.firmware[mod32SetLangOff + 1] === 0x28 && this.firmware[mod32SetLangOff + 2] === 0x88 && this.firmware[mod32SetLangOff + 3] === 0xbf))
+		) {
+			this.firmware.set(
+				[
+					0x01, 0x28,       // cmp r0, #1
+					0x88, 0xbf,       // it hi
+					0x00, 0x20,       // movhi r0, #0 (clamp OOB -> English)
+					0x81, 0x1c,       // adds r1, r0, #2 (0 -> 2 English, 1 -> 3 Japanese)
+					cfgPoolImm, 0x4b, // ldr r3, [pc, #...] (= &gSysConfig)
+					0x19, 0x74,       // strb r1, [r3, #16] (gSysConfig.Language = r1)
+					idxPoolImm, 0x4b, // ldr r3, [pc, #...] (= &gCurLangIdx)
+					0xd9, 0x70,       // strb r1, [r3, #3]  (gSysLanguage = r1)
+					0x18, 0x70,       // strb r0, [r3, #0]  (gCurLangIdx = r0)
+					0x00, 0x20,       // movs r0, #0
+					0x70, 0x47        // bx lr
+				],
+				mod32SetLangOff
+			);
+		}
+
 		// 6d. Update StrTbl menu headers [349..353] & [426..430] in English (2) and Japanese (3), then mirror English to disabled slots
 		const count = this.getLanguageCount();
 		if (count === 21) {
