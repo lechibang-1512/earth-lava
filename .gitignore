@@ -30,6 +30,7 @@ vite.config.ts.timestamp-*
 # Firmware
 *.img
 *.IMG
+*.zip
 Read me.txt
 
 # Test fixtures

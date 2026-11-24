@@ -89,9 +89,24 @@ Key ARM Cortex-M3 (Thumb-2 LE) modules used throughout `4.0.1` (`91` overlays to
   * Hooked `Mod 21 MainMenuInit @ 0x0307B49E` (`foff 0x8131A`, 8 bytes): `cmp r0, #0x55; beq.w 0x0307B65E; nop`.
   * `0x0307B65E` is Rockchip's native 304-byte **`SysReboot`**: stops audio/codec/LCD/DMA, unmounts FS, writes `"NanoCRebootFlag\0"` to `0x0309FFF0`, resets PLL/NVIC/CRU/GRF, remaps BootROM (`0x0305302E(0)`), and fires `SCB->AIRCR = 0x05FA0007` (`SYSRESETREQ`). On reboot, `Mod 1` stays ON on battery and automatically scans internal NAND root for `ECHOMINI.IMG` / `HIFIEC00..97.IMG`.
 
+### 2.9 Bluetooth & Top-Bar Overlapping Text + BT Sudden-Shutdown Fixes (`7v`)
+* **Overlapping Text Fixes (All In-Place):**
+  1. **Top-Bar Header Clamping (`15` sites across `Mod 84`, `Mod 27`, `Mod 32`):**
+     * Top status bar geometry (`320×170`, `y = 0..19`): Volume (`x = 23..47`), Headphone icon (`x = 49..63`), **Clear Center Gap (`x = 65..198`)**, BT icon (`x = 200..210`), MicroSD icon (`x = 218..226`), Repeat icon (`x = 234..249`, Now Playing), Battery % (`x = 259..283`), Battery icon (`x = 288..307`).
+     * Stock `Mod 84` (`4` sites), `Mod 27` (`4` sites), and `Mod 32` (`7` sites) centered titles in `(x=0, y=3, w=320)`, smashing any title `> 80 px` straight into the BT icon at `x = 200` (and SD icon at `x = 218`).
+     * Patched all 15 `DrawStringInRect` calls in-place to **`(x=65, y=3, w=134)`** (`x = 65..198`), fixed `Mod 84`'s header height from `h = 12` → `h = 16` (preventing descender clipping), and shortened Japanese `[302]` `"ペアリング済み機器"` (`144 px`) → **`"ペア済み機器"`** (`96 px`).
+  2. **`Mod 84` Marquee Scroll Ghosting (`0x0307B870`, `foff 0x91694`):** Changed `add.w r5, r9, #101` → `add.w r5, r9, #99` (`x = 28..127` = `100 px` inclusive) to match `fw_pic[141]` (`SEL_ICONPART0`, `100×40`) so marquee erase leaves zero edge ghost pixels.
+  3. **`Mod 84` Marquee Scroll Color (`0x0307BEA8`, `foff 0x91CCC`):** Changed `ldr r0, [pc, #700]` (`[0x0301C062]` unselected color) → `ldr r0, [pc, #708]` (`[0x0301C060]` selected color).
+  4. **`Mod 84` Empty Scan List Ghost Row (`0x0307BB54..0x0307BB69`, `foff 0x91978..0x9198D`):** Guarded `device_count == 0` → `beq.n 0x0307BB4E` (`b.w 0x0307BE18`) so an empty scan list no longer draws a stale row 0.
+* **Sudden-Shutdown & SRAM-Corruption Fixes (All In-Place):**
+  1. **`CQO` Name Buffer Overflow & `< 6` Underflow (`Mod 0 @ 0x03067C12` & `Mod 84 @ 0x0307CC7C`):** Replaced unsigned `uxth` length math with signed 32-bit `10*(d0-'0') + (d1-'0') - 6`, rejecting `<= 0` (eliminating `65530..65535` 64 KB SRAM wipe) and `> 93` (UART garbage), and clamping `> 31` → `31` so `gSysConfig[808..839]` + NUL can never overflow into `gSysConfig[840+]`.
+  2. **`CS` Scan Result `< 6` Underflow (`Mod 84 @ 0x0307CA6A`, `foff 0x9288E`):** Replaced `lsls/lsrs/beq` with `subs r0, r0, #6; ble.n 0x0307CB04; mov r2, r0; nop` so short/malformed `CS00..CS06` packets skip cleanly instead of wiping SRAM.
+  3. **`CLOK` Paired List Overflow (`Mod 84 @ 0x0307C8E4`, `foff 0x92708`):** Replaced redundant pre-zero loop with `cmp r0, #6; itt cs; movcs r0, #5; strbcs.w r0, [r7, #841]; b.n 0x0307C902` so pairing a 7th+ device overwrites slot 5 cleanly without overflowing `gSysConfig[580..807]`.
+  4. **Low-Battery Voltage Dip Debounce (`Mod 0 @ 0x030665AE`, `foff 0x3FD7A`):** Increased consecutive `< 3450 mV` shutdown debounce from `20` (~2s) → **`60`** (~6s) to ride out transient BT radio TX current spikes.
+
 ---
 
-## 3. Bluetooth Reverse-Engineering Audit (Findings In Progress — Not Yet Patched)
+## 3. Bluetooth Reverse-Engineering Reference (All Bugs Patched in `7v`)
 
 ### 3.1 Bluetooth Hardware & SRAM Architecture
 * **External BT Chip:** Identifies over **UART3 @ 115200 baud** with `"CV15"` banner (`Mod 84 @ 0x0307B4B8`, `0x0307B520`).
@@ -117,49 +132,20 @@ Key ARM Cortex-M3 (Thumb-2 LE) modules used throughout `4.0.1` (`91` overlays to
   * `0x0301E704`: `Mod 84` scanned device array (6 × 38 B: 6 B MAC + 32 B name).
   * `0x0301E7E8`: `Mod 84` UTF-16LE marquee scroll buffer.
 * **UART Protocol (`C...` ASCII frames):** `CP`, `CC`, `CA`, `CB`, `CT`, `CQO` (connected + name/MAC), `CQS` (scanning), `CQL` (connecting), `CQI` (idle), `CS` (scan result), `CL` (link/pair), `CH`, `CY`.
-* **BT Auto-Off Timer (`Mod 0 @ 0x03067F78..0x03067FF4`):** After `0x7530` (`30,000` ticks = 300s) enabled-but-unconnected, powers down only the BT chip GPIOs (not the system).
+* **Verified Clean Power/Timer Paths (No Patch Needed):**
+  * **BT Auto-Off Timer (`Mod 0 @ 0x03067F78..0x03067FF4`):** After `0x7530` (`30,000` ticks = 300s) enabled-but-unconnected, powers down only the BT chip GPIOs (not the system).
+  * **Idle Power-Off Timer (`IdleTimer` @ `0x030047E0`):** Reset during active music playback in `Mod 33 @ 0x0308A34C` regardless of BT state; only started on pause/stop (`0x03088B42`).
+  * **BT Power-On Wait Loop (`Mod 84 @ 0x0307B4D4`):** Calls `Watchdog_Clear` (`0x0306228C`) every 1 ms inside the 5s wait loop.
 
-### 3.2 Sudden Shutdown & Crash Bugs Found in BT Stack
-
-1. **CRITICAL — Unbounded `CQO` Name Copy Overflow & `< 6` Underflow (`Mod 0 @ 0x03067C0E..0x03067C78` & `Mod 84 @ 0x0307CC78..0x0307CCE6`):**
-   * Both parsers decode a 2-digit ASCII length from the UART packet:
-     ```
-     r1 = uxth(10 * (d0 - '0') + (d1 - '0') - 6)
-     ```
-   * **Upper bound missing:** `gSysConfig[808..839]` is only **32 bytes**, yet `r1` can be up to `93`. Any Bluetooth device name `>= 32` bytes (plus NUL terminator) smashes `gSysConfig[840..843+]` (paired index/count, BT connected/enabled flags, USB mode, system config).
-   * **Lower bound underflow:** If the 2-digit length is `< 6` (or corrupted over UART so `d0 < '0'`), `uxth` wraps negative values into **`0xFFFA..0xFFFF` (`65,530..65,535`)**, causing the copy loop to overwrite ~64 KB of SRAM from `0x0301C3F8` onward → **instant HardFault / sudden shutdown**.
-
-2. **CRITICAL — `CS` Scan Result `< 6` Length Underflow (`Mod 84 @ 0x0307C9AA..0x0307CAD2`):**
-   * At `0x0307C9C0`: checks `cmp r0, #38; bcc 0x307ca04` (allows `0..37`, which includes `0..5`!).
-   * At `0x0307CA6A`: computes `subs r0, r0, #6; uxth r2, r0; beq 0x307cb04`.
-   * If any nearby BT/BLE device produces a short/malformed `CS00`..`CS05` packet (`r0 < 6`), `r2` wraps to **`65,530..65,535`** and the copy loop at `0x0307CAB4` **wipes all of SRAM** starting at `0x0301E704` → **instant crash / sudden shutdown during scanning**.
-
-3. **HIGH — Unbounded `CLOK` Paired List Overflow (`Mod 84 @ 0x0307C8E4..0x0307C96C`):**
-   * Writes paired entries to `gSysConfig + 580 + paired_count * 38` and increments `gSysConfig[841]` with **no `< 6` cap**.
-   * Because `gSysConfig[580..807]` only holds `6 × 38 = 228` bytes, the 7th entry (`paired_count == 6`) writes into `gSysConfig[808..845]`, corrupting the active name, `paired_count`, `bt_connected`, `bt_enabled`, and `usb_mode`.
-
-4. **MEDIUM — Low-Battery Voltage Dip Shutdown (`Mod 0 @ 0x0306659E`, `foff 0x3FD6A`):**
-   * Battery cutoff triggers at **`3450 mV` (`0x0D7A`)** after just **`20` consecutive low samples** (`cmp r0, #20`) → `MSG 30` → `MSG 27` → `PowerOffHandler` (`0x030676C4`) → `SysPowerOff` (`0x030699D4`) → `SystemPowerOff` (`0x0306246A`).
-   * BT radio power-up / TX current spikes can cause transient battery IR sag below `3450 mV`, triggering sudden low-battery shutdowns.
-
-5. **Power & Timer Paths Mapped for Remaining Verification:**
-   * `IdleTimer` (`0x030047E0`, callback `0x030675E3` → `MSG 29`) & `SleepTimer` (`0x030047F4`, callback `0x030675E9` → `MSG 29`).
-   * `Mod 33` calls `StartIdleTimer` (`0x03067604`) at `0x03088B42` (on pause/stop when USB absent) and `ResetIdleTimer` (`0x030675F4`) at `0x0308A34C` (during active playback).
-
-### 3.3 BT Overlapping Text Investigation Notes (In Progress)
-* **`Mod 84` List Geometry (`0x0307B868..0x0307BE18`):**
-  * Background: `pic[122]` (`BROWSER_BACKGROUND`, `320×170`).
-  * Selection highlight bars: `pic[134..136]` (`SEL_ICON1..3`, `129×24`) drawn at `x = 4, y = 23 + 24*row`.
-  * Text rect: `x0 = 28`, `x1 = 129` (`width = 101 px`), `y0 = 28 + 24*row`, `y1 = y0 + 15` (`h = 15`), font size = `2` (`16 px`).
-  * Long device names (`>= 101 px`) call `0x0307B7CE` → `ScrollInit0 (0x03064450)` with `bg_pic = 141` (`SEL_ICONPART0`), enable `MSG 174`, and draw initial text via `DrawString (0x03063BC0)`.
-* **Bugs / Suspects Identified So Far (Pending Final Pixel-Level Verification):**
-  1. **`Mod 84 @ 0x0307BEA8` (`MSG 174` Marquee Tick):** Loads foreground color from `[0x0301C062]` (unselected text color) instead of `[0x0301C060]` (selected text color) before calling `ScrollTextTick (0x03064328)`.
-  2. **Scroll Background Width Mismatch:** `Mod 84` text rect is `101 px` wide (`28..129`) while `ScrollTextTick` erases with `0x03064FF6(pic=141, x=28, y=row_y, src_y=0, h=16)` — need to verify exact `ROCK26` table dimensions of `pic[141]` (`100 px` leaves a 1 px trail at `x=128`; `150 px` blasts past `x=133`!).
-  3. **Header & Volume Banner Rects vs Status Bar / Long Strings:**
-     * `Mod 84` draws `[302]` `"Paired Devices"`, `[301]` `"Scan Devices"`, `[123]` `"Scanning…"`, `[124]` `"Connecting…"` at `(x=0, y=3, w=320, h=12, center)` with 16 px font.
-     * `Mod 27 @ 0x0307EAB2` & `0x0307EBC8` draws `[229]` (`"Bluetooth Volume"` in `4.0.1` vs stock `"BT Volume"`) at `(x=0, y=3, w=320, h=16, center)` on `pic[79]` top bar.
-     * `Mod 0` message box (`dlg_0300464c @ 0x0305EB20`) draws `[123..130]` inside `pic[142]` (`240×100` at `(40,40)`) with rect `(x=42, y=80, w=236, h=17)`. Confirm dialog (`dlg_030045f8 @ 0x030567A6`) draws `[121]/[122]` at `(x=42, y=70, w=238, h=17)` with Yes/No buttons at `y=106`.
-     * Next step: verify exact `ROCK26` pic dimensions, measure exact pixel widths of all `4.0.1` BT strings (`120..130, 229, 297..302`), and check `Mod 84` / `Mod 32` / `Mod 27` / dialog overlap before patching.
+### 3.2 `ROCK26IMAGERES` Verified Status Bar & BT UI Asset Dimensions
+Header metadata table at `foff 0x9C153E + 32 + id * 16` (`u16 width`, `u16 height`):
+* `pic[95]` / `pic[323]` (Battery icon): `20×12` at `x = 288, y = 4`
+* `pic[291..300]` (HUD digits): `9×12` (Volume at `x = 23..47`, Battery % at `x = 259..283`, `y = 4`)
+* `pic[225..226]` (Headphone icon): `15×14` at `x = 49, y = 3`
+* `pic[308..310]` (Bluetooth icon): `11×12` at `x = 200, y = 4`
+* `pic[223..224]` (MicroSD icon): `9×11` at `x = 218, y = 5`
+* `pic[134..136]` (`SEL_ICON1..3` highlight bars): `129×24` at `x = 4, y = 23 + 24*row`
+* `pic[141]` (`SEL_ICONPART0` marquee erase strip): `100×40` at `x = 28, y = 28 + 24*row`
 
 ---
 

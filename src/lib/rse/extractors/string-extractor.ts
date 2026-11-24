@@ -397,7 +397,7 @@ export const JAPANESE_STRING_FIXES: Readonly<Record<number, string>> = {
 	298: 'Bluetooth', // "Bluetooth Switch" -> "Bluetooth"
 	299: 'オン', // "Bluetooth On" -> "オン"
 	300: 'オフ', // "Bluetooth Off" -> "オフ"
-	302: 'ペアリング済み機器', // "設定済み" -> "ペアリング済み機器"
+	302: 'ペア済み機器', // "設定済み" -> "ペア済み機器" (96px, fits 134px top bar & settings without overlap)
 	303: '画面設定', // "画面設定"
 	304: '画面消灯時間', // "タイムアウト" -> "画面消灯時間"
 	305: '5秒', // "15秒" -> "5秒" (paired with 0x556AA 15s -> 5s battery patch)
@@ -1719,6 +1719,223 @@ export class StringExtractor {
 				this.firmware[0x9c5b7] === 0x75
 			) {
 				this.firmware[0x9c5b4] = 0x64;
+			}
+		}
+
+		// 7v. Bluetooth & Top-Bar Overlapping Text + BT Sudden Shutdown / Crash Fixes (Mod 0 + Mod 27 + Mod 32 + Mod 84):
+		//     Overlapping Text Fixes:
+		//       1. Confine all 15 top-bar header DrawStringInRect calls (Mod 84 x4, Mod 27 x4, Mod 32 x7)
+		//          from (x=0, w=320) -> (x=65, w=134) [x=65..198], strictly between the headphone icon (x=49..63)
+		//          and the Bluetooth status icon (x=200..210); also fix Mod 84 header h=12 -> h=16 (no descender clip).
+		//       2. Mod 84 marquee text width (0x0307B870, foff 0x91694): add.w r5, r9, #101 -> #99 (x=28..127 = 100px,
+		//          matching fw_pic[141] SEL_ICONPART0 erase strip width=100px so zero edge ghost pixels remain).
+		//       3. Mod 84 marquee scroll fg color (0x0307BEA8, foff 0x91CCC): ldr r0, [pc, #700] ([0x0301C062] unselected)
+		//          -> ldr r0, [pc, #708] ([0x0301C060] selected) so scrolling BT names render in selected highlight color.
+		//       4. Mod 84 empty scan list guard (0x0307BB54..0x0307BB69, foff 0x91978..0x9198D): bail out to 0x0307BB4E
+		//          (-> 0x0307BE18) when device_count == 0 so empty scan list never draws a ghost row 0.
+		//     Sudden Shutdown / SRAM-Corruption Fixes:
+		//       5. Mod 0 CQO name parser (0x03067C12..0x03067C2D, foff 0x413DE..0x413F9) &
+		//          Mod 84 CQO name parser (0x0307CC7C..0x0307CC97, foff 0x92AA0..0x92ABB):
+		//          signed length calculation; reject <= 0 (fixes <6 / UART-glitch uxth 65530..65535 64KB SRAM wipe)
+		//          and > 93, and clamp > 31 -> 31 so gSysConfig[808..839] never overflows into gSysConfig[840+].
+		//       6. Mod 84 CS scan packet parser (0x0307CA6A..0x0307CA71, foff 0x9288E..0x92895):
+		//          reject len <= 6 via ble.n 0x0307CB04 so short/malformed CS00..CS06 packets cannot underflow
+		//          uxth to 65530..65535 and wipe SRAM during scanning.
+		//       7. Mod 84 CLOK paired list write (0x0307C8E4..0x0307C901, foff 0x92708..0x92725):
+		//          replace redundant pre-zero loop with paired_count >= 6 clamp to slot 5 so pairing a 7th+ device
+		//          never overflows gSysConfig[580..807] into active name/flags [808..845].
+		//       8. Mod 0 low-battery cutoff debounce (0x030665AE, foff 0x3FD7A):
+		//          raise consecutive <3450mV sample count from 20 (~2s) -> 60 (~6s) to ride out transient BT TX dips.
+		if (this.firmware.length > 0x9e050) {
+			// 7v.1 Top-bar header rects -> x=65 (0x41), w=134 (0x86), plus Mod 84 h=12 -> h=16
+			const topBarHeaderSites: Array<[number, number, number?]> = [
+				// Mod 84 (Paired Devices / Scan Devices / Scanning... / Connecting...)
+				[0x916ea, 0x916f0, 0x916e8],
+				[0x91712, 0x91716, 0x9170e],
+				[0x917f6, 0x917fc, 0x917f4],
+				[0x9180c, 0x91812, 0x9180a],
+				// Mod 27 (Bluetooth Volume / Player Volume banners)
+				[0x8adbe, 0x8adc4],
+				[0x8add4, 0x8adda],
+				[0x8aed4, 0x8aeda],
+				[0x8aeea, 0x8aef0],
+				// Mod 32 (Settings / Playback Settings / Submenus / Volume Limit / Custom EQ)
+				[0x9a392, 0x9a398],
+				[0x9a3b2, 0x9a3b8],
+				[0x9a3c8, 0x9a3d2],
+				[0x9aa0c, 0x9aa12],
+				[0x9aa42, 0x9aa48],
+				[0x9d2f2, 0x9d2f8],
+				[0x9e040, 0x9e046]
+			];
+			for (const [wOff, xOff, hOff] of topBarHeaderSites) {
+				const isStockW =
+					this.firmware[wOff] === 0x4f &&
+					this.firmware[wOff + 1] === 0xf4 &&
+					this.firmware[wOff + 2] === 0xa0 &&
+					this.firmware[wOff + 3] === 0x72;
+				const isPatchedW =
+					this.firmware[wOff] === 0x4f &&
+					this.firmware[wOff + 1] === 0xf0 &&
+					this.firmware[wOff + 2] === 0x86 &&
+					this.firmware[wOff + 3] === 0x02;
+				if (
+					(isStockW || isPatchedW) &&
+					(this.firmware[xOff] === 0x00 || this.firmware[xOff] === 0x41) &&
+					this.firmware[xOff + 1] === 0x20
+				) {
+					this.firmware.set([0x4f, 0xf0, 0x86, 0x02], wOff); // mov.w r2, #134
+					this.firmware.set([0x41, 0x20], xOff);             // movs r0, #65
+					if (
+						hOff !== undefined &&
+						(this.firmware[hOff] === 0x0c || this.firmware[hOff] === 0x10) &&
+						this.firmware[hOff + 1] === 0x23
+					) {
+						this.firmware[hOff] = 0x10; // movs r3, #16
+					}
+				}
+			}
+
+			// 7v.2 Mod 84 marquee text x1 = 28 + 99 = 127 (100px inclusive, matches pic[141] 100px erase strip)
+			if (
+				this.firmware[0x91694] === 0x09 &&
+				this.firmware[0x91695] === 0xf1 &&
+				(this.firmware[0x91696] === 0x65 || this.firmware[0x91696] === 0x63) &&
+				this.firmware[0x91697] === 0x05
+			) {
+				this.firmware[0x91696] = 0x63; // add.w r5, r9, #99
+			}
+
+			// 7v.3 Mod 84 marquee scroll fg color -> [0x0307C170] = 0x0301C060 (selected color)
+			if ((this.firmware[0x91ccc] === 0xaf || this.firmware[0x91ccc] === 0xb1) && this.firmware[0x91ccd] === 0x48) {
+				this.firmware[0x91ccc] = 0xb1; // ldr r0, [pc, #708]
+			}
+
+			// 7v.4 Mod 84 empty scan list guard (0x0307BB54..0x0307BB69, foff 0x91978..0x9198D)
+			if (
+				this.firmware[0x91978] === 0x7a &&
+				this.firmware[0x91979] === 0x48 &&
+				((this.firmware[0x9197e] === 0x90 && this.firmware[0x9197f] === 0xf9) ||
+					(this.firmware[0x9197e] === 0x01 && this.firmware[0x9197f] === 0x78))
+			) {
+				this.firmware.set(
+					[
+						0x7a, 0x48,             // 0x0307bb54: ldr r0, [pc, #488] ([0x0307bd40] = 0x0301e6d8)
+						0x8f, 0x22,             // 0x0307bb56: movs r2, #143
+						0x17, 0x27,             // 0x0307bb58: movs r7, #23
+						0x01, 0x78,             // 0x0307bb5a: ldrb r1, [r0, #0]  (device_count)
+						0x00, 0x29,             // 0x0307bb5c: cmp r1, #0
+						0xf6, 0xd0,             // 0x0307bb5e: beq.n 0x0307bb4e   (-> b.w 0x0307be18, skip row draw!)
+						0x06, 0x29,             // 0x0307bb60: cmp r1, #6
+						0x76, 0xdc,             // 0x0307bb62: bgt.n 0x0307bc52   (multi-page list)
+						0xdf, 0xf8, 0xb0, 0xb1, // 0x0307bb64: ldr.w r11, [pc, #432] ([0x0307bd18] = 0x0301c062)
+						0x06, 0x46              // 0x0307bb68: mov r6, r0
+					],
+					0x91978
+				);
+			}
+
+			// 7v.5a Mod 0 CQO name length validation & clamp (0x03067C12..0x03067C2D, foff 0x413DE..0x413F9, 28 bytes)
+			if (
+				this.firmware[0x413da] === 0x01 &&
+				this.firmware[0x413db] === 0x79 &&
+				((this.firmware[0x413de] === 0x00 && this.firmware[0x413df] === 0x22) ||
+					(this.firmware[0x413de] === 0x30 && this.firmware[0x413df] === 0x38))
+			) {
+				this.firmware.set(
+					[
+						0x30, 0x38, // 0x03067c12: subs r0, #48       (d0 - '0')
+						0x36, 0x39, // 0x03067c14: subs r1, #54       (d1 - '0' - 6)
+						0x0a, 0x22, // 0x03067c16: movs r2, #10
+						0x50, 0x43, // 0x03067c18: muls r0, r2
+						0x41, 0x18, // 0x03067c1a: adds r1, r0, r1    (signed len - 6)
+						0x3c, 0xdd, // 0x03067c1c: ble.n 0x03067c98   (reject <= 0 / <6 underflow / glitch)
+						0x5d, 0x29, // 0x03067c1e: cmp r1, #93
+						0x3a, 0xdc, // 0x03067c20: bgt.n 0x03067c98   (reject > 93 garbage)
+						0x1f, 0x29, // 0x03067c22: cmp r1, #31
+						0xc8, 0xbf, // 0x03067c24: it gt
+						0x1f, 0x21, // 0x03067c26: movgt r1, #31      (clamp to 31B + NUL in gSysConfig[808..839])
+						0x00, 0x22, // 0x03067c28: movs r2, #0
+						0x00, 0x23, // 0x03067c2a: movs r3, #0
+						0x00, 0x20  // 0x03067c2c: movs r0, #0
+					],
+					0x413de
+				);
+			}
+
+			// 7v.5b Mod 84 CQO name length validation & clamp (0x0307CC7C..0x0307CC97, foff 0x92AA0..0x92ABB, 28 bytes)
+			if (
+				this.firmware[0x92a9c] === 0xe8 &&
+				this.firmware[0x92a9d] === 0x78 &&
+				this.firmware[0x92aa0] === 0x30 &&
+				this.firmware[0x92aa1] === 0x38 &&
+				((this.firmware[0x92aa2] === 0x00 && this.firmware[0x92aa3] === 0xeb) ||
+					(this.firmware[0x92aa2] === 0x36 && this.firmware[0x92aa3] === 0x39))
+			) {
+				this.firmware.set(
+					[
+						0x30, 0x38, // 0x0307cc7c: subs r0, #48       (d0 - '0')
+						0x36, 0x39, // 0x0307cc7e: subs r1, #54       (d1 - '0' - 6)
+						0x0a, 0x22, // 0x0307cc80: movs r2, #10
+						0x50, 0x43, // 0x0307cc82: muls r0, r2
+						0x41, 0x18, // 0x0307cc84: adds r1, r0, r1    (signed len - 6)
+						0x42, 0xdd, // 0x0307cc86: ble.n 0x0307cd0e   (reject <= 0 / <6 underflow / glitch)
+						0x5d, 0x29, // 0x0307cc88: cmp r1, #93
+						0x40, 0xdc, // 0x0307cc8a: bgt.n 0x0307cd0e   (reject > 93 garbage)
+						0x1f, 0x29, // 0x0307cc8c: cmp r1, #31
+						0xc8, 0xbf, // 0x0307cc8e: it gt
+						0x1f, 0x21, // 0x0307cc90: movgt r1, #31      (clamp to 31B + NUL in gSysConfig[808..839])
+						0x00, 0x22, // 0x0307cc92: movs r2, #0
+						0x00, 0x23, // 0x0307cc94: movs r3, #0
+						0x00, 0x20  // 0x0307cc96: movs r0, #0
+					],
+					0x92aa0
+				);
+			}
+
+			// 7v.6 Mod 84 CS scan packet < 6 length underflow guard (0x0307CA6A..0x0307CA71, foff 0x9288E..0x92895)
+			if (
+				this.firmware[0x9288e] === 0x80 &&
+				this.firmware[0x9288f] === 0x1f &&
+				((this.firmware[0x92890] === 0x02 && this.firmware[0x92891] === 0x04) ||
+					(this.firmware[0x92890] === 0x4a && this.firmware[0x92891] === 0xdd))
+			) {
+				this.firmware.set(
+					[
+						0x80, 0x1f, // 0x0307ca6a: subs r0, r0, #6
+						0x4a, 0xdd, // 0x0307ca6c: ble.n 0x0307cb04 (reject len 0..6, preventing 65530..65535 SRAM wipe!)
+						0x02, 0x46, // 0x0307ca6e: mov r2, r0       (1..31 guaranteed)
+						0x00, 0xbf  // 0x0307ca70: nop
+					],
+					0x9288e
+				);
+			}
+
+			// 7v.7 Mod 84 CLOK paired list >= 6 slot overflow clamp (0x0307C8E4..0x0307C901, foff 0x92708..0x92725)
+			if (
+				this.firmware[0x92708] === 0x97 &&
+				this.firmware[0x92709] === 0xf8 &&
+				((this.firmware[0x9270a] === 0x49 && this.firmware[0x9270b] === 0x13) ||
+					(this.firmware[0x9270a] === 0x49 && this.firmware[0x9270b] === 0x03))
+			) {
+				this.firmware.set(
+					[
+						0x97, 0xf8, 0x49, 0x03, // 0x0307c8e4: ldrb.w r0, [r7, #841]  (paired_count)
+						0x06, 0x28,             // 0x0307c8e8: cmp r0, #6
+						0x24, 0xbf,             // 0x0307c8ea: itt cs
+						0x05, 0x20,             // 0x0307c8ec: movcs r0, #5           (clamp to max valid slot 5)
+						0x87, 0xf8, 0x49, 0x03, // 0x0307c8ee: strbcs.w r0, [r7, #841]
+						0x06, 0xe0,             // 0x0307c8f2: b.n 0x0307c902         (skip redundant pre-zero loop -> Loop 2)
+						0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf,
+						0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf
+					],
+					0x92708
+				);
+			}
+
+			// 7v.8 Mod 0 low-battery cutoff debounce (0x030665AE, foff 0x3FD7A): 20 (~2s) -> 60 (~6s)
+			if ((this.firmware[0x3fd7a] === 0x14 || this.firmware[0x3fd7a] === 0x3c) && this.firmware[0x3fd7b] === 0x28) {
+				this.firmware[0x3fd7a] = 0x3c; // cmp r0, #60
 			}
 		}
 
